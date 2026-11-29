@@ -481,9 +481,11 @@ def test_picking_a_linear_project_saves_it(client, linear, acme, config_module, 
 def test_only_one_of_the_teams_linear_projects_can_be_picked(client, linear, acme, config_module, monkeypatch):
     monkeypatch.setenv("APO_LINEAR_API_KEY", "fake-key")
 
-    response = client.post(f"/projects/{acme['id']}/linear-project", data={"linear_project": "someone-elses"})
+    response = client.post(f"/projects/{acme['id']}/linear-project", data={"linear_project": "someone-elses"},
+                           follow_redirects=False)
 
-    assert response.status_code == 400
+    assert response.status_code == 303
+    assert response.headers["location"].startswith(f"/projects/{acme['id']}/settings?error=")
     row = db.get_connection().execute("SELECT linear_project_id FROM projects WHERE id = ?", (acme["id"],)).fetchone()
     assert row[0] is None
 
@@ -501,6 +503,12 @@ def test_the_picker_says_so_when_linear_cannot_be_reached(client, linear, acme, 
     page = client.get(f"/projects/{acme['id']}/settings?choose_linear=1")
 
     assert page.status_code == 200 and "Couldn't load your Linear projects" in page.text
+
+    response = client.post(f"/projects/{acme['id']}/linear-project", data={"linear_project": "lp-shop"},
+                           follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"].startswith(f"/projects/{acme['id']}/settings?error=")
 
 
 def _stored_linear_project(project_id):
