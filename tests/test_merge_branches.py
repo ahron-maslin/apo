@@ -65,7 +65,7 @@ def _names(listing):
 def test_lists_branches_with_work_the_default_branch_lacks(repo):
     worktree = _branch(repo, "feature")
     _git(repo, "branch", "already-in")
-    _branch(repo, "merged-one")
+    _branch(repo, "merged-one", filename="merged.txt")
     _git(repo, "merge", "-q", "--no-edit", "merged-one")
 
     listing = changelog.mergeable_branches(str(repo))
