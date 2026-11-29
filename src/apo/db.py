@@ -864,7 +864,7 @@ def _search_hit(conn: sqlite3.Connection, kind: str, rowid: int, terms: list[str
         s = dict(row)
         s["project_name"] = get_project_name(conn, s["project_id"]) if s["project_id"] else None
         hit = {"title": _session_name(s), "status": s["status"], "subkind": "session",
-               "href": f"/sessions#session-card-{s['id']}", "resume_command": session_resume_command(s)}
+               "href": f"/sessions/{s['id']}", "resume_command": session_resume_command(s)}
     else:
         row = conn.execute("SELECT id, title, status, project_id FROM outcomes WHERE id = ?", (rowid,)).fetchone()
         if row is None:
@@ -888,6 +888,17 @@ def _item_filter(label: str, owner: str, status: str):
 
 def search(conn: sqlite3.Connection, query: str, limit: int = 50, label: str = "", owner: str = "",
            status: str = "") -> list[dict]:
+    """_search_text, with an item named by its number or a session by its id first."""
+    keep = _item_filter(label, owner, status)
+    by_id = [h for h in _id_hits(conn, query) if h["kind"] != "item" or keep(h)]
+    if by_id and (query or "").strip().startswith("#"):
+        return by_id
+    found = {(h["kind"], h["ref"]) for h in by_id}
+    return by_id + [h for h in _search_text(conn, query, limit, label, owner, status) if (h["kind"], h["ref"]) not in found]
+
+
+def _search_text(conn: sqlite3.Connection, query: str, limit: int = 50, label: str = "", owner: str = "",
+                 status: str = "") -> list[dict]:
     """Every word has to match, anywhere in the title or text. Words of 3+
     characters go through the trigram index; shorter ones (which trigrams can't
     express) filter what that returns, or fall back to LIKE when they're all short."""
@@ -926,6 +937,20 @@ def search(conn: sqlite3.Connection, query: str, limit: int = 50, label: str = "
             if len([h for h in hits if h["kind"] == kind]) >= limit:
                 break
     return hits
+
+
+def _id_hits(conn: sqlite3.Connection, query: str) -> list[dict]:
+    """An item by its number (#447 or 447), or sessions by the start of their id or their
+    background agent id, whatever their status: what you have when you come from a terminal."""
+    text = (query or "").strip()
+    if re.fullmatch(r"#?\d+", text):
+        hit = _search_hit(conn, "item", int(text.lstrip("#")), [], "")
+        return [hit] if hit else []
+    if re.fullmatch(r"[0-9A-Za-z][\w-]{5,}", text):
+        rows = conn.execute("SELECT id FROM sessions WHERE claude_session_id LIKE ? OR agent_id LIKE ? "
+                            "ORDER BY last_seen_at DESC LIMIT 10", (text + "%", text + "%")).fetchall()
+        return [h for h in (_search_hit(conn, "session", r["id"], [], "") for r in rows) if h]
+    return []
 
 
 def _filter_date(value: str | None) -> str | None:
@@ -4922,6 +4947,52 @@ def court_metrics(conn: sqlite3.Connection, now: datetime | None = None) -> dict
     }
 
 
+def session_terminal_command(s: dict) -> str:
+    """What opens a session in a terminal. A background session that's still running is
+    attached to: resuming it would start a second process on the same conversation."""
+    import shlex
+
+    if s.get("status") != "ended" and s.get("agent_kind") == "background" and s.get("agent_id"):
+        return f"claude attach {shlex.quote(s['agent_id'])}"
+    return session_resume_command(s) or f"claude --resume {shlex.quote(s['claude_session_id'])}"
+
+
+def item_connections(conn: sqlite3.Connection, item: dict) -> dict:
+    """What an item's page links to: its goal, the session that filed it, and the sessions
+    that worked on it (claimed it, were started on it, or were handed its answer), as
+    claude session ids."""
+    goal = None
+    if item.get("outcome_id"):
+        row = conn.execute("SELECT id, title, status FROM outcomes WHERE id = ?", (item["outcome_id"],)).fetchone()
+        goal = dict(row) if row else None
+    dispatched = dispatched_session(conn, item)
+    filed_by = item.get("origin_session_id")
+    workers = [item.get("claimed_by_session_id"), dispatched["claude_session_id"] if dispatched else None,
+               item.get("delivered_to_session")]
+    return {"goal": goal, "filed_by": filed_by,
+            "workers": [w for w in dict.fromkeys(workers) if w and w != filed_by]}
+
+
+def session_connections(conn: sqlite3.Connection, session: dict) -> dict:
+    """What a session's page links to: the items it worked on (claimed, was started on, or
+    was handed the answer to), the requests it filed, open ones first, and their goals."""
+    claude_id = session["claude_session_id"]
+    fields = "id, title, kind, status, outcome_id"
+    asked = [dict(r) for r in conn.execute(
+        f"SELECT {fields} FROM decision_requests WHERE origin_session_id = ? "
+        "ORDER BY status != 'open', id DESC LIMIT 20", (claude_id,))]
+    asked_ids = {i["id"] for i in asked}
+    working = [dict(r) for r in conn.execute(
+        f"SELECT {fields} FROM decision_requests WHERE claimed_by_session_id = ? OR delivered_to_session = ? "
+        "OR (dispatch_agent_id IS NOT NULL AND dispatch_agent_id = ?) ORDER BY id DESC LIMIT 20",
+        (claude_id, claude_id, session.get("agent_id"))) if r["id"] not in asked_ids]
+    goal_ids = [g for g in dict.fromkeys([session.get("outcome_id"), *(i["outcome_id"] for i in working + asked)]) if g]
+    goals = [dict(r) for r in conn.execute(
+        f"SELECT id, title, status FROM outcomes WHERE id IN ({', '.join('?' * len(goal_ids))})", goal_ids)] \
+        if goal_ids else []
+    return {"working": working, "asked": asked, "goals": goals}
+
+
 def session_resume_command(s: dict) -> str | None:
     import shlex
 
@@ -5649,6 +5720,7 @@ def record_session_summary(
 
 def list_sessions(
     conn: sqlite3.Connection, include_ended: bool = False, ended_since: str | None = None,
+    claude_session_ids: Iterable[str] | None = None,
 ) -> list[dict]:
     """Enriched rows for the fleet view / /api/sessions, derived here — the one place
     — so nothing else duplicates the logic:
@@ -5679,7 +5751,12 @@ def list_sessions(
         LEFT JOIN decision_requests ON decision_requests.id = open_requests.first_id
     """
     params: list = []
-    if ended_since is not None:
+    if claude_session_ids is not None:
+        params = list(dict.fromkeys(claude_session_ids))
+        if not params:
+            return []
+        query += f" WHERE sessions.claude_session_id IN ({', '.join('?' * len(params))})"
+    elif ended_since is not None:
         query += " WHERE sessions.status != 'ended' OR sessions.last_seen_at >= ?"
         params.append(ended_since)
     elif not include_ended:

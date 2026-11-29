@@ -78,7 +78,7 @@
         <li>
           <strong>{{ {"claimed": "Claimed", "completed": "Partly done" if a.outcome == "partial" else "Completed", "released": "Released", "retried": "Retried"}[a.event] }}</strong>
           <time datetime="{{ a.at }}">{{ a.at | ago }}</time>
-          {% if a.actor == "human" %}by you{% elif a.session_id %}by session <code>{{ a.session_id[:8] }}</code>{% endif %}
+          {% if a.actor == "human" %}by you{% elif a.session_id %}by session <a href="/search?q={{ a.session_id | urlencode }}"><code>{{ a.session_id[:8] }}</code></a>{% endif %}
           {% if a.note %}<div class="muted">{{ a.note }}</div>{% endif %}
         </li>
       {% endfor %}

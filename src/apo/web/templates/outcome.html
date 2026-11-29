@@ -131,7 +131,7 @@
       <ul class="history-list surface">
         {% for s in sessions %}
           <li class="history-item"><span class="badge">{{ s.status_label or (s.display_status | replace("_", " ") | capitalize) }}</span>
-            <div><a href="/projects/agents#session-card-{{ s.id }}">{{ s.title or s.claude_session_id[:8] }}</a></div>
+            <div><a href="/sessions/{{ s.id }}">{{ s.title or s.claude_session_id[:8] }}</a></div>
             <time datetime="{{ s.last_seen_at }}">{{ s.last_seen_at | ago }}</time></li>
         {% endfor %}
       </ul>

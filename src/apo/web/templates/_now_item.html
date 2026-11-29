@@ -15,7 +15,7 @@
       {% if item.decision %}
         <a class="now-title" href="/decisions/{{ item.decision.id }}">{{ ref(item.decision.id) }}{{ item.title }}</a>
       {% elif item.session %}
-        <a class="now-title" href="/projects/agents#session-card-{{ item.session.id }}">{{ item.title }}</a>
+        <a class="now-title" href="/sessions/{{ item.session.id }}">{{ item.title }}</a>
       {% elif item.outcome %}
         <a class="now-title" href="/outcomes/{{ item.outcome.id }}">{{ item.title }}</a>
       {% else %}

@@ -147,11 +147,21 @@
                      href: p.id ? "/projects/" + p.id + "/activity" : "/projects/activity" });
     });
     (data.sessions || []).forEach(function (s) {
-      entries.push({ label: s.title, sub: "Session · " + (s.project || "no project") + " · " + s.status, href: s.href });
+      entries.push({ label: s.title, sub: "Session · " + (s.project || "no project") + " · " + s.status, href: s.href,
+                     ids: (s.ids || "").toLowerCase().split(/\s+/).filter(Boolean) });
     });
     var q = query.trim().replace(/^#(?=\d)/, "#");
+    var number = /^#?(\d+)$/.exec(q);
+    if (number && !request(data, parseInt(number[1], 10))) {
+      entries.push({ label: "#" + number[1], sub: "Open item #" + number[1], href: "/decisions/" + number[1], pinned: true });
+    }
+    // A session id or background agent id pasted from a terminal.
+    function idScore(e) {
+      var lower = q.toLowerCase();
+      return lower.length >= 4 && (e.ids || []).some(function (id) { return id.indexOf(lower) === 0; }) ? 900 : -1;
+    }
     return entries
-      .map(function (e) { return { e: e, s: fuzzyScore(q, e.label) }; })
+      .map(function (e) { return { e: e, s: e.pinned ? 2000 : Math.max(fuzzyScore(q, e.label), idScore(e)) }; })
       .filter(function (x) { return x.s >= 0; })
       .sort(function (a, b) { return b.s - a.s; })
       .slice(0, limit || 8)

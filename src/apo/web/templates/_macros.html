@@ -4,6 +4,12 @@
 
 {% macro ref(id) -%}<span class="ref">#{{ "%04d"|format(id) }}</span>{%- endmacro %}
 
+{% macro session_link(s, copy=True) -%}
+<span class="session-link"><a href="/sessions/{{ s.id }}">{{ s.title or s.claude_session_id[:8] }}</a>
+  <span class="badge status-pill status-{{ s.display_status }}"><span class="dot"></span><span class="status-text">{{ s.status_label }}</span></span>
+  {%- if copy %} <button type="button" class="btn btn--ghost btn--xs" data-copy="{{ s.terminal_command }}" title="{{ s.terminal_command }}">{{ icon("terminal") }}Copy command</button>{% endif %}</span>
+{%- endmacro %}
+
 {% macro decision_status_badge(status) -%}
 {%- set tone = {"open": "warning", "answered": "info", "resolved": "success", "ready": "info", "in_progress": "info"}.get(status, "neutral") -%}
 {%- set label = {"open": "Open", "answered": "Answered", "resolved": "Resolved", "ready": "Ready", "in_progress": "In progress", "waiting": "Waiting"}.get(status, status|capitalize) -%}

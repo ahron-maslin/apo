@@ -111,8 +111,36 @@ def _enrich_sessions(sessions: list[dict]) -> list[dict]:
         s["stale_minutes"] = db.STALE_MINUTES
         s["context_label"] = _tokens(s.get("context_tokens"))
         s["resume_command"] = db.session_resume_command(s) if s["status"] == "ended" else None
-        s["terminal_command"] = db.session_resume_command(s) or f"claude --resume {shlex.quote(s['claude_session_id'])}"
+        s["terminal_command"] = db.session_terminal_command(s)
     return sessions
+
+
+def _linked_sessions(conn, claude_session_ids) -> dict[str, dict]:
+    """Sessions an item or page links to, as the session cards show them, by claude session id."""
+    ids = [i for i in claude_session_ids if i]
+    return {s["claude_session_id"]: s for s in _enrich_sessions(db.list_sessions(conn, claude_session_ids=ids))}
+
+
+def _profiled(command: str, claude_session_id: str) -> str:
+    """The terminal command, run in the session's own Claude profile when that isn't ~/.claude."""
+    profile = claude_runtime.session_profile(claude_session_id)
+    if not profile or profile == Path.home() / ".claude":
+        return command
+    head, joiner, tail = command.rpartition(" && ")
+    return f"{head}{joiner}CLAUDE_CONFIG_DIR={shlex.quote(str(profile))} {tail}"
+
+
+def _session_branch(conn, session: dict) -> dict | None:
+    """The branch the session's folder has checked out, when it isn't the default branch,
+    measured against it (changelog.branch_state)."""
+    if not session.get("cwd") or not session.get("repository_id") or not os.path.isdir(session["cwd"]):
+        return None
+    location = changelog.work_location(session["cwd"])
+    if not location or not location["branch"] or location["branch"] == location["default_branch"]:
+        return None
+    repository = db.get_repository(conn, session["repository_id"])
+    state = changelog.branch_state(repository["local_path"], location["branch"]) if repository else None
+    return {**state, "repository_id": repository["id"]} if state else None
 
 
 def _tokens(count: int | None) -> str | None:
@@ -1857,7 +1885,7 @@ def api_palette():
         })
     sessions = [
         {"title": db._session_name(s), "project": s["project_name"], "status": _STATUS_LABELS.get(s["display_status"], ""),
-         "href": f"/projects/agents#session-card-{s['id']}"}
+         "href": f"/sessions/{s['id']}", "ids": " ".join(filter(None, (s["claude_session_id"], s.get("agent_id"))))}
         for s in _visible_sessions(conn)
     ]
     views = [{"id": v["id"], "name": v["name"], "href": v["href"]} for v in db.list_saved_views(conn)]
@@ -2096,9 +2124,11 @@ def session_page(request: Request, session_id: int):
     session = _session(conn, session_id)
     session["checklist"] = db.list_checklist_items_for_sessions(conn, [session_id])[session_id]
     session["checklist_done"] = sum(1 for i in session["checklist"] if i["status"] == "done")
+    session["terminal_command"] = _profiled(session["terminal_command"], session["claude_session_id"])
     return templates.TemplateResponse(request, "session.html", {
         "active_nav": "projects", "s": session, "conversation": _conversation(session),
-        "plan": db.continue_plan(session),
+        "plan": db.continue_plan(session), "links": db.session_connections(conn, session),
+        "branch": _session_branch(conn, session),
     })
 
 
@@ -2366,12 +2396,16 @@ def decision_detail(request: Request, decision_id: int, unverified: str | None =
     attachments = db.list_attachments(conn, decision_id)
     folders = db.project_repositories(conn, decision["project_id"])
     decision["work_location"] = db.current_work_location(conn, decision)
+    links = db.item_connections(conn, decision)
+    linked = _linked_sessions(conn, [links["filed_by"], *links["workers"]])
     return templates.TemplateResponse(
         request,
         "decision.html",
         {
             "active_nav": "decisions",
             "decision": decision,
+            "connections": {"goal": links["goal"], "filed_by": linked.get(links["filed_by"]),
+                            "workers": [linked[w] for w in links["workers"] if w in linked]},
             "merge": db.item_merge(conn, decision),
             "merged": merged, "merged_into": into, "merge_error": merge_error,
             "project_name": db.get_project_name(conn, decision["project_id"]),
@@ -2405,10 +2439,7 @@ def _watch_href(conn, decision: dict) -> str | None:
     if not decision.get("dispatched_at"):
         return None
     session = db.dispatched_session(conn, decision)
-    if session and session["status"] == "ended":
-        return f"/sessions/{session['id']}"
-    agents = f"/projects/{decision['project_id']}/agents"
-    return f"{agents}#session-card-{session['id']}" if session else agents
+    return f"/sessions/{session['id']}" if session else f"/projects/{decision['project_id']}/agents"
 
 
 def _rule_draft(decision: dict) -> str | None:

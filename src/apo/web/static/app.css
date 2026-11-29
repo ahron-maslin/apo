@@ -235,6 +235,7 @@ code {
 .btn--danger { background: transparent; border-color: var(--danger-border); color: var(--danger); }
 .btn--danger:hover:not(:disabled) { background: var(--danger-soft); }
 .btn--sm { --btn-h: 30px; padding: 0 var(--s-3); font-size: var(--fs-xs); border-radius: var(--r-sm); }
+.btn--xs { --btn-h: 24px; padding: 0 var(--s-2); font-size: var(--fs-xs); border-radius: var(--r-sm); gap: var(--s-1); }
 .btn--icon { width: var(--btn-h); padding: 0; }
 .btn--block { width: 100%; }
 .btn:focus-visible { box-shadow: var(--ring); }
@@ -970,6 +971,11 @@ a.now-title:hover { text-decoration: underline; }
 .meta-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; text-align: right; }
 .meta-list dd a { text-decoration: none; }
 .meta-list dd a:hover { text-decoration: underline; }
+.connections-list dd { text-align: left; }
+.connections-list .inline-form { display: inline; margin-left: var(--s-2); }
+.section > .connections-list { padding: var(--s-3) var(--s-4); }
+.session-link { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); }
+.session-link + .session-link { margin-top: var(--s-2); }
 .meta-list .mono { font-size: var(--fs-xs); color: var(--text-2); }
 .meta-list .is-error { color: var(--danger); }
 

@@ -560,7 +560,7 @@ def test_palette_data_covers_pages_projects_open_requests_and_sessions(db_path, 
     assert [r["id"] for r in data["requests"]] == [open_id]
     assert data["requests"][0]["options"] == ["Postgres", "SQLite"]
     assert data["requests"][0]["recommendation"] == "Postgres."
-    assert data["sessions"][0]["href"].startswith("/projects/agents#session-card-")
+    assert data["sessions"][0]["href"].startswith("/sessions/")
 
 
 def test_every_page_carries_the_command_palette(db_path):

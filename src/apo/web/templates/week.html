@@ -11,7 +11,7 @@
 {%- endmacro %}
 
 {% macro session_li(s) -%}
-<li><a href="/projects/agents#session-card-{{ s.id }}">{{ s.title or s.claude_session_id[:8] }}</a> <span class="badge tone-neutral">{{ s.verdict }}</span>{% if s.verdict_reason %} <span class="muted">{{ s.verdict_reason }}</span>{% endif %}</li>
+<li><a href="/sessions/{{ s.id }}">{{ s.title or s.claude_session_id[:8] }}</a> <span class="badge tone-neutral">{{ s.verdict }}</span>{% if s.verdict_reason %} <span class="muted">{{ s.verdict_reason }}</span>{% endif %}</li>
 {%- endmacro %}
 
 {% block content %}

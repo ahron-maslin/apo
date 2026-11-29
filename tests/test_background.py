@@ -144,7 +144,7 @@ def test_apply_route_launches_and_records_the_dispatch(client, fake_claude, tmp_
     db.register_session(conn, "sess-1", str(tmp_path))
     db.reconcile_live_sessions(conn, [{"id": "3f2a9c1b", "kind": "background", "sessionId": "sess-1",
                                        "cwd": str(tmp_path), "status": "busy"}])
-    card = f'/projects/{decision["project_id"]}/agents#session-card-{db.get_session(conn, "sess-1")["id"]}'
+    card = f'/sessions/{db.get_session(conn, "sess-1")["id"]}'
     assert re.search(rf'<a class="watch-agent" href="{card}"', client.get(f"/decisions/{decision_id}").text)
 
 
