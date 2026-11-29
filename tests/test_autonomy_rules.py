@@ -59,7 +59,7 @@ def test_the_runtime_passes_the_mode_to_claude(tmp_path, monkeypatch):
     from apo import claude_runtime
 
     seen = []
-    monkeypatch.setattr(claude_runtime, "_run", lambda args, cwd, timeout: seen.append(args) or "Started 3f2a9c1b")
+    monkeypatch.setattr(claude_runtime, "_run", lambda args, cwd, timeout, **kw: seen.append(args) or "Started 3f2a9c1b")
 
     claude_runtime.start_background(str(tmp_path), "Fix it", permission_mode="acceptEdits")
     claude_runtime.start_background(str(tmp_path), "Fix it")

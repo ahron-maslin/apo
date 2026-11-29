@@ -160,9 +160,16 @@ async def reconcile_loop() -> None:
 
 
 def _start_background(cwd: str, prompt: str, resume: str | None = None) -> str | None:
-    """Every background session apo starts runs with its project's autonomy."""
-    mode = db.permission_mode_for_path(db.get_connection(), cwd)
-    return claude_runtime.start_background(cwd, prompt, resume, **({"permission_mode": mode} if mode else {}))
+    """Every background session apo starts runs with its project's autonomy, in the
+    Claude Code profile of the session it resumes or else of its project."""
+    conn = db.get_connection()
+    profile = (resume and claude_runtime.session_profile(resume)) or db.claude_profile_for_path(conn, cwd)
+    options = {"permission_mode": db.permission_mode_for_path(conn, cwd), "profile": profile}
+    return claude_runtime.start_background(cwd, prompt, resume, **{k: v for k, v in options.items() if v})
+
+
+def _stop_background(claude_session_id: str, agent_id: str) -> bool:
+    return claude_runtime.stop_background(agent_id, profile=claude_runtime.session_profile(claude_session_id))
 
 
 def run_scheduled_resumes() -> None:
@@ -1921,7 +1928,7 @@ async def stop_session(session_id: int, next: str | None = Form(None)):
         raise HTTPException(status_code=409, detail="Only a background session can be stopped from here — this one runs in a terminal.")
     back = _safe_next(next, "/projects/agents")
     try:
-        await asyncio.to_thread(claude_runtime.stop_background, row["agent_id"])
+        await asyncio.to_thread(_stop_background, row["claude_session_id"], row["agent_id"])
     except claude_runtime.LaunchError as exc:
         return _with_launch_error(back, str(exc))
     db.record_event(conn, verb="session.stopped", actor="human", source="dashboard", project_id=row["project_id"],
@@ -2177,7 +2184,7 @@ async def continue_session_route(session_id: int, message: str = Form(""), how: 
     try:
         if session["status"] != "ended" and session["agent_id"]:
             # A second process on the same conversation would interleave the two.
-            await asyncio.to_thread(claude_runtime.stop_background, session["agent_id"])
+            await asyncio.to_thread(_stop_background, session["claude_session_id"], session["agent_id"])
         agent_id = await asyncio.to_thread(_start_background, cwd, message or db.RESUME_PROMPT,
                                            session["claude_session_id"])
     except claude_runtime.LaunchError as exc:

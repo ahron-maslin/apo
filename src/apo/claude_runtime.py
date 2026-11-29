@@ -14,7 +14,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from apo import config
+from apo import config, transcripts
 
 
 class LaunchError(RuntimeError):
@@ -42,6 +42,30 @@ def claude_config_dirs() -> list[Path]:
         if path and path not in dirs:
             dirs.append(path)
     return dirs
+
+
+def _env_for(profile: Path | None) -> dict | None:
+    """The environment a claude command acting in `profile` runs with. This process's
+    own profile (or an unknown one) leaves it untouched; the default ~/.claude is
+    reached by unsetting CLAUDE_CONFIG_DIR, since pointing it at ~/.claude also moves
+    ~/.claude.json."""
+    if profile is None or profile == claude_config_dir():
+        return None
+    env = dict(os.environ)
+    if profile == Path.home() / ".claude":
+        env.pop("CLAUDE_CONFIG_DIR", None)
+    else:
+        env["CLAUDE_CONFIG_DIR"] = str(profile)
+    return env
+
+
+def session_profile(session_id: str) -> Path | None:
+    """The profile a session belongs to: the one keeping its transcript. `--resume` and
+    `claude stop` only find a session from inside its own profile."""
+    for folder in claude_config_dirs():
+        if transcripts.find(session_id, [folder]):
+            return folder
+    return None
 
 
 def subagent_for_worktree(worktree: str) -> dict | None:
@@ -95,11 +119,8 @@ def list_agents(timeout: float = 5.0) -> list[dict] | None:
     claude_config_dirs(), and is None if any one of them can't be listed: half a
     picture would end every live session of the profile that failed."""
     merged: list[dict] = []
-    for index, folder in enumerate(claude_config_dirs()):
-        # This process's own profile runs with the environment untouched: setting
-        # CLAUDE_CONFIG_DIR to the default ~/.claude also moves ~/.claude.json.
-        env = None if index == 0 else {**os.environ, "CLAUDE_CONFIG_DIR": str(folder)}
-        agents = _list_agents_in(env, timeout)
+    for folder in claude_config_dirs():
+        agents = _list_agents_in(_env_for(folder), timeout)
         if agents is None:
             return None
         merged.extend(agents)
@@ -140,9 +161,11 @@ def current_session_id(pid: int | None = None) -> str | None:
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 
 
-def _run(args: list[str], cwd: str | None, timeout: float, input: str | None = None) -> str:
+def _run(args: list[str], cwd: str | None, timeout: float, input: str | None = None,
+         profile: Path | None = None) -> str:
     try:
         result = subprocess.run([_binary(), *args], cwd=cwd, capture_output=True, text=True, timeout=timeout,
+                                env=_env_for(profile),
                                 **({"input": input} if input is not None else {"stdin": subprocess.DEVNULL}))
     except (OSError, subprocess.SubprocessError) as exc:
         raise LaunchError(f"Couldn't run claude: {exc}") from exc
@@ -157,11 +180,11 @@ PERMISSION_MODES = ("acceptEdits", "plan")
 
 
 def start_background(cwd: str, prompt: str, resume: str | None = None, timeout: float = 30.0,
-                     permission_mode: str | None = None) -> str | None:
+                     permission_mode: str | None = None, profile: Path | None = None) -> str | None:
     """`claude --bg` returns as soon as the session is up and prints the short id
     that `claude agents`, `stop` and `attach` take. Permission prompts in that
     session still surface in Claude Code's own agent view — nothing here approves
-    anything on the agent's behalf."""
+    anything on the agent's behalf. It runs in `profile`, this process's own if None."""
     if prompt.lstrip().startswith("-"):
         raise LaunchError("A prompt can't start with '-' (claude would read it as an option).")
     if resume is not None and not _SAFE_ID.fullmatch(resume):
@@ -170,16 +193,25 @@ def start_background(cwd: str, prompt: str, resume: str | None = None, timeout: 
         raise LaunchError(f"Not an allowed permission mode: {permission_mode!r}")
     args = ["--bg", *(["--permission-mode", permission_mode] if permission_mode else []),
             *(["--resume", resume] if resume else []), prompt]
-    output = _run(args, cwd, timeout)
+    output = _run(args, cwd, timeout, profile=profile)
     match = re.search(r"\b[0-9a-f]{8}\b", output)
     return match.group(0) if match else None
 
 
-def stop_background(agent_id: str, timeout: float = 15.0) -> bool:
+def stop_background(agent_id: str, timeout: float = 15.0, profile: Path | None = None) -> bool:
+    """`claude stop` only reaches a session from inside its own profile: `profile` is
+    tried first, then every other one apo knows about. The first failure is the one
+    reported."""
     if not _SAFE_ID.fullmatch(agent_id):
         raise LaunchError(f"Not a background session id: {agent_id!r}")
-    _run(["stop", agent_id], None, timeout)
-    return True
+    error = None
+    for folder in [*([profile] if profile else []), *(d for d in claude_config_dirs() if d != profile)]:
+        try:
+            _run(["stop", agent_id], None, timeout, profile=folder)
+            return True
+        except LaunchError as exc:
+            error = error or exc
+    raise error
 
 
 RECAP_PROMPT = (
