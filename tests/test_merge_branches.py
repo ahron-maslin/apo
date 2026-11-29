@@ -141,6 +141,155 @@ def test_the_command_shown_is_the_one_that_runs(repo):
     assert feature["command"] == f"git -C {repo} merge --no-edit feature"
 
 
+# --- Work already in the default branch under another history ------------------------
+
+
+def _numbered(n, **changed):
+    return "".join(f"{changed.get(f'l{i}', i)}\n" for i in range(1, n + 1))
+
+
+def _squash_merge(repo, branch):
+    _git(repo, "merge", "-q", "--squash", branch)
+    _git(repo, "commit", "-q", "-m", f"{branch} (squashed)")
+
+
+@pytest.fixture
+def squashed(repo):
+    """feature's two commits squash-merged into master, after master had changed the same
+    file elsewhere: what a GitHub squash merge and a pull leave behind."""
+    (repo / "notes.txt").write_text(_numbered(12))
+    _git(repo, "commit", "-q", "-am", "Longer notes")
+    worktree = _branch(repo, "feature", filename="notes.txt", content=_numbered(12, l2="TWO"))
+    (worktree / "feature.txt").write_text("new\n")
+    _git(worktree, "add", "feature.txt")
+    _git(worktree, "commit", "-q", "-m", "More work on feature")
+    _commit_on_master(repo, content=_numbered(12, l11="ELEVEN"))
+    _squash_merge(repo, "feature")
+    return repo
+
+
+def test_a_squash_merged_branch_is_not_listed(squashed):
+    assert _names(changelog.mergeable_branches(str(squashed))) == []
+
+
+def test_a_squash_merged_branch_stays_off_the_list_as_the_default_branch_moves_on(squashed):
+    _commit_on_master(squashed, filename="other.txt", content="later\n")
+
+    assert _names(changelog.mergeable_branches(str(squashed))) == []
+
+
+def test_more_work_after_a_squash_merge_is_listed(squashed):
+    worktree = squashed.parent / "wt-feature"
+    (worktree / "after.txt").write_text("after the squash\n")
+    _git(worktree, "add", "after.txt")
+    _git(worktree, "commit", "-q", "-m", "After the squash")
+
+    (feature,) = changelog.mergeable_branches(str(squashed))["branches"]
+
+    assert feature["branch"] == "feature" and not feature["unrelated"]
+
+
+def test_a_branch_adding_only_an_empty_file_is_listed(repo):
+    _branch(repo, "package", filename="__init__.py", content="")
+
+    assert _names(changelog.mergeable_branches(str(repo))) == ["package"]
+
+
+def test_a_binary_file_both_sides_changed_is_listed(repo):
+    (repo / "logo.png").write_bytes(b"\x89PNG\r\n\x00base")
+    _git(repo, "add", "logo.png")
+    _git(repo, "commit", "-q", "-m", "Logo")
+    worktree = repo.parent / "wt-new-logo"
+    _git(repo, "worktree", "add", "-q", "-b", "new-logo", str(worktree))
+    (worktree / "logo.png").write_bytes(b"\x89PNG\r\n\x00branch")
+    _git(worktree, "commit", "-q", "-am", "New logo")
+    (repo / "logo.png").write_bytes(b"\x89PNG\r\n\x00master")
+    _git(repo, "commit", "-q", "-am", "Other logo")
+
+    assert _names(changelog.mergeable_branches(str(repo))) == ["new-logo"]
+
+
+@pytest.fixture
+def rerooted(tmp_path):
+    """The default branch restarted as a fresh root commit with feature's files, the old
+    history kept as old-main: old and old-main are ancestors of feature."""
+    path = tmp_path / "r"
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    (path / "notes.txt").write_text("one\n")
+    _git(path, "add", "notes.txt")
+    _git(path, "commit", "-q", "-m", "First")
+    _git(path, "switch", "-q", "-c", "old")
+    (path / "notes.txt").write_text("one\ntwo\n")
+    _git(path, "commit", "-q", "-am", "Second")
+    _git(path, "switch", "-q", "-c", "feature")
+    (path / "feature.txt").write_text("three\n")
+    _git(path, "add", "feature.txt")
+    _git(path, "commit", "-q", "-m", "Third")
+    _git(path, "checkout", "-q", "--orphan", "newmain")
+    _git(path, "commit", "-q", "-m", "Snapshot")
+    _git(path, "branch", "-m", "main", "old-main")
+    _git(path, "branch", "-M", "newmain", "main")
+    return path
+
+
+def _more_on_old(repo):
+    _git(repo, "worktree", "add", "-q", str(repo.parent / "wt-old"), "old")
+    (repo.parent / "wt-old" / "late.txt").write_text("after the restart\n")
+    _git(repo.parent / "wt-old", "add", "late.txt")
+    _git(repo.parent / "wt-old", "commit", "-q", "-m", "Work after the restart")
+
+
+def test_branches_already_in_a_restarted_default_branch_are_not_listed(rerooted):
+    listing = changelog.mergeable_branches(str(rerooted))
+
+    assert listing["default_branch"] == "main"
+    assert _names(listing) == []
+
+
+def test_they_stay_off_the_list_after_the_restarted_branch_moves_on(rerooted):
+    (rerooted / "notes.txt").write_text("one\ntwo\nmore\n")
+    _git(rerooted, "commit", "-q", "-am", "After the restart")
+
+    assert _names(changelog.mergeable_branches(str(rerooted))) == []
+
+
+def test_a_branch_with_no_history_in_common_is_listed_as_unmergeable(rerooted):
+    _more_on_old(rerooted)
+
+    (old,) = changelog.mergeable_branches(str(rerooted))["branches"]
+
+    assert old["branch"] == "old" and old["unrelated"]
+    assert old["conflicts"] == []
+
+
+@pytest.mark.parametrize("checked_out", [True, False])
+def test_never_merges_a_branch_with_no_history_in_common(rerooted, checked_out):
+    _more_on_old(rerooted)
+    if not checked_out:
+        _git(rerooted, "switch", "-q", "-c", "elsewhere")
+    before = _git(rerooted, "rev-parse", "main")
+    worktrees_before = _git(rerooted, "worktree", "list")
+
+    result = changelog.merge_branch(str(rerooted), "old")
+
+    assert not result["ok"]
+    assert "no history in common with main" in result["error"]
+    assert _git(rerooted, "rev-parse", "main") == before
+    assert _git(rerooted, "rev-list", "--count", "main") == "1"
+    assert _git(rerooted, "worktree", "list") == worktrees_before
+    assert not (rerooted / "late.txt").exists()
+
+
+def test_branch_state_for_work_in_another_history(squashed, rerooted):
+    _more_on_old(rerooted)
+
+    assert changelog.branch_state(str(squashed), "feature")["merged"] is True
+    assert changelog.branch_state(str(rerooted), "feature")["merged"] is True
+    old = changelog.branch_state(str(rerooted), "old")
+    assert old["merged"] is False and old["unrelated"] is True and old["blocked"] is None
+
+
 # --- Merging --------------------------------------------------------------------------
 
 
@@ -364,6 +513,55 @@ def test_merging_from_the_item_page(client, acme):
     assert response.status_code == 303
     assert (repo / "feature.txt").exists()
     page = client.get(response.headers["location"]).text
+    assert f'action="/decisions/{task}/merge"' not in page
+    assert "merged into <code>master</code>" in page
+
+
+@pytest.fixture
+def restarted(db_path, rerooted):
+    conn = db.get_connection()
+    project = db.get_or_create_project(conn, "restarted")
+    repository = db.create_repository(conn, project["id"], "restarted", str(rerooted))
+    return project, repository, rerooted
+
+
+def test_the_project_page_offers_no_merge_for_a_branch_with_no_history_in_common(client, restarted):
+    project, _, repo = restarted
+    _more_on_old(repo)
+
+    section = _section(client.get(f"/projects/{project['id']}").text)
+
+    assert "<code>old</code>" in section
+    assert "No history in common with main" in section
+    assert 'name="branch" value="old"' not in section
+    assert "merge --no-edit old" not in section
+    assert "<code>feature</code>" not in section and "<code>old-main</code>" not in section
+
+
+def test_the_section_stays_away_when_every_branch_is_already_in_main(client, restarted):
+    project, _, _ = restarted
+
+    assert 'id="ready-to-merge"' not in client.get(f"/projects/{project['id']}").text
+
+
+def test_an_item_whose_branch_has_no_history_in_common_offers_no_merge(client, restarted):
+    _more_on_old(restarted[2])
+    task = _finished_task(restarted, "old")
+
+    page = client.get(f"/decisions/{task}").text
+
+    assert f'action="/decisions/{task}/merge"' not in page
+    assert "No history in common with main" in page
+
+
+def test_an_item_whose_branch_was_squash_merged_offers_no_merge(client, db_path, squashed):
+    conn = db.get_connection()
+    project = db.get_or_create_project(conn, "acme")
+    repository = db.create_repository(conn, project["id"], "acme", str(squashed))
+    task = _finished_task((project, repository, squashed), "feature")
+
+    page = client.get(f"/decisions/{task}").text
+
     assert f'action="/decisions/{task}/merge"' not in page
     assert "merged into <code>master</code>" in page
 
