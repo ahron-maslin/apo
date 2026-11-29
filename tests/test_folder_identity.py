@@ -194,6 +194,15 @@ def test_a_new_folder_next_to_other_projects_is_its_own_project(db_path, tmp_pat
     assert repo["local_path"] == str(folder / "newthing")
 
 
+def test_filing_from_a_folder_of_projects_does_not_register_it(db_path, tmp_path):
+    folder = _folder_of_projects(tmp_path)
+    conn = db.get_connection()
+    project = db.get_or_create_project(conn, "acme")
+
+    assert db.ensure_repository_for_project(conn, project["id"], str(folder)) is None
+    assert db.find_repository_by_path(conn, str(folder / "newthing")) is None
+
+
 def test_a_plain_folder_with_no_repositories_inside_is_still_a_project(db_path, tmp_path):
     notes = tmp_path / "notes"
     (notes / "drafts").mkdir(parents=True)

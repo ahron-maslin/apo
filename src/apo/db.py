@@ -20,7 +20,7 @@ from typing import Iterable
 from apo import config
 
 
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 
 
 def data_version(conn: sqlite3.Connection) -> int:
@@ -343,6 +343,51 @@ def _drop_home_directory_registrations(conn: sqlite3.Connection) -> None:
             conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
 
 
+def _drop_folder_of_projects_registrations(conn: sqlite3.Connection) -> None:
+    """Undo folders of projects (~/projects) auto-registered by a session started there.
+    Only ones nothing was ever filed against, as for ~ at 6. Their sessions go to the
+    folder each one ran in, registering it as any session start would now."""
+    for repo in conn.execute("SELECT * FROM repositories").fetchall():
+        if not _is_folder_of_projects(repo["local_path"]):
+            continue
+        project_id = repo["project_id"]
+        on_record = conn.execute(
+            "SELECT 1 FROM decision_requests WHERE repository_id = ? OR project_id = ? UNION ALL "
+            "SELECT 1 FROM outcomes WHERE project_id = ? UNION ALL "
+            "SELECT 1 FROM standing_rules WHERE project_id = ? LIMIT 1",
+            (repo["id"], project_id, project_id, project_id),
+        ).fetchone()
+        if on_record:
+            continue
+        moving = [r["claude_session_id"] for r in conn.execute(
+            "SELECT claude_session_id FROM sessions WHERE repository_id = ?", (repo["id"],))]
+        conn.execute("UPDATE sessions SET repository_id = NULL, project_id = NULL WHERE repository_id = ?",
+                     (repo["id"],))
+        conn.execute("DELETE FROM repositories WHERE id = ?", (repo["id"],))
+        project_gone = not conn.execute(
+            "SELECT 1 FROM repositories WHERE project_id = ?", (project_id,)).fetchone()
+        if project_gone:
+            moving += [r["claude_session_id"] for r in conn.execute(
+                "SELECT claude_session_id FROM sessions WHERE project_id = ?", (project_id,))]
+            conn.execute("UPDATE sessions SET repository_id = NULL, project_id = NULL WHERE project_id = ?",
+                         (project_id,))
+        for claude_session_id in moving:
+            cwd = conn.execute("SELECT cwd FROM sessions WHERE claude_session_id = ?",
+                               (claude_session_id,)).fetchone()["cwd"]
+            home = None
+            if cwd and Path(cwd).is_dir():
+                home = find_repository_by_path(conn, cwd) or _auto_register_repository_for_cwd(conn, cwd, commit=False)
+            if home is not None:
+                conn.execute("UPDATE sessions SET project_id = ?, repository_id = ? WHERE claude_session_id = ?",
+                             (home["project_id"], home["id"], claude_session_id))
+            conn.execute("UPDATE events SET project_id = ? WHERE session_id = ? AND project_id = ?",
+                         (home["project_id"] if home else None, claude_session_id, project_id))
+        if project_gone:
+            conn.execute("UPDATE events SET project_id = NULL WHERE project_id = ?", (project_id,))
+            conn.execute("DELETE FROM project_aliases WHERE project_id = ?", (project_id,))
+            conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+
+
 def _backfill_events(conn: sqlite3.Connection) -> None:
     """Rebuild the event history from the per-decision audit log and session rows,
     in time order, so Activity isn't empty on day one."""
@@ -396,6 +441,7 @@ _DATA_MIGRATIONS = {
     12: lambda conn: conn.execute("UPDATE decision_requests SET assignee = 'human' WHERE assignee IS NULL"),
     14: lambda conn: rebuild_search_index(conn, commit=False),
     18: _square_linear_closings,
+    25: _drop_folder_of_projects_registrations,
     9: lambda conn: conn.execute(
         "UPDATE decision_requests SET delivery = CASE "
         "WHEN status = 'answered' THEN 'pending' "
@@ -696,14 +742,15 @@ def find_project(conn: sqlite3.Connection, name: str) -> sqlite3.Row | None:
     return None
 
 
-def get_or_create_project(conn: sqlite3.Connection, name: str) -> sqlite3.Row:
+def get_or_create_project(conn: sqlite3.Connection, name: str, commit: bool = True) -> sqlite3.Row:
     row = find_project(conn, name)
     if row:
         return row
     conn.execute(
         "INSERT INTO projects (name, created_at) VALUES (?, ?)", (name, _now())
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     return conn.execute("SELECT * FROM projects WHERE name = ?", (name,)).fetchone()
 
 
@@ -1637,12 +1684,15 @@ def _desc(iso_ts: str) -> tuple:
     return tuple(-ord(ch) for ch in iso_ts)
 
 
-def create_repository(conn: sqlite3.Connection, project_id: int, name: str, local_path: str) -> sqlite3.Row:
+def create_repository(
+    conn: sqlite3.Connection, project_id: int, name: str, local_path: str, commit: bool = True,
+) -> sqlite3.Row:
     conn.execute(
         "INSERT INTO repositories (project_id, name, local_path, created_at) VALUES (?, ?, ?, ?)",
         (project_id, name, local_path, _now()),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     return conn.execute(
         "SELECT * FROM repositories WHERE project_id = ? AND name = ?", (project_id, name)
     ).fetchone()
@@ -3455,7 +3505,9 @@ def get_repository(conn: sqlite3.Connection, repository_id: int) -> sqlite3.Row 
     return conn.execute("SELECT * FROM repositories WHERE id = ?", (repository_id,)).fetchone()
 
 
-def get_or_create_repository(conn: sqlite3.Connection, project_id: int, local_path: str) -> sqlite3.Row:
+def get_or_create_repository(
+    conn: sqlite3.Connection, project_id: int, local_path: str, commit: bool = True,
+) -> sqlite3.Row:
     row = conn.execute(
         "SELECT * FROM repositories WHERE project_id = ? AND local_path = ?",
         (project_id, local_path),
@@ -3468,7 +3520,7 @@ def get_or_create_repository(conn: sqlite3.Connection, project_id: int, local_pa
     ).fetchone()
     if collision:
         name = local_path
-    return create_repository(conn, project_id, name, local_path)
+    return create_repository(conn, project_id, name, local_path, commit=commit)
 
 
 def get_repository_for_project(conn: sqlite3.Connection, project_id: int) -> sqlite3.Row | None:
@@ -3552,7 +3604,7 @@ def ensure_repository_for_project(conn: sqlite3.Connection, project_id: int, hin
     owner = find_repository_by_path(conn, hint_path)
     if owner is not None:
         return owner["id"] if owner["project_id"] == project_id else None
-    if _is_home_or_above(hint_path):
+    if _is_home_or_above(hint_path) or _is_folder_of_projects(hint_path):
         return None
     has_any_repository = conn.execute(
         "SELECT 1 FROM repositories WHERE project_id = ?", (project_id,)
@@ -3991,6 +4043,24 @@ def git_root(path: str) -> str | None:
                 return gitdir.split("/.git/worktrees/")[0]
             return str(candidate)
     return None
+
+
+def _is_repository_root(folder: Path) -> bool:
+    marker = folder / ".git"
+    return (marker / "HEAD").is_file() or marker.is_file()
+
+
+def _is_folder_of_projects(path: str) -> bool:
+    """A folder outside any git repository that holds git repositories (~/projects,
+    ~/code) is where projects live, not one. Registered, it would claim every project
+    started in it before its `git init`, and the answers to whatever those file."""
+    if git_root(path) is not None:
+        return False
+    try:
+        with os.scandir(path) as entries:
+            return any(entry.is_dir() and _is_repository_root(Path(entry.path)) for entry in entries)
+    except OSError:
+        return False
 
 
 def find_repository_by_path(conn: sqlite3.Connection, path: str) -> dict | None:
@@ -4885,23 +4955,28 @@ def _turn_guard(event_at: str) -> tuple[str, tuple]:
     return "(last_stop_at IS NULL OR last_stop_at <= ?)", (event_at,)
 
 
-def _auto_register_repository_for_cwd(conn: sqlite3.Connection, cwd: str) -> sqlite3.Row | None:
+def _auto_register_repository_for_cwd(
+    conn: sqlite3.Connection, cwd: str, commit: bool = True,
+) -> sqlite3.Row | None:
     """A session whose cwd matches no registered repository gets one created on the
     spot, named from the folder's own basename — the same name a human would use to
     refer to it — rather than sitting in the fleet view's "Unregistered" bucket
     forever just because nothing's filed a decision from that project yet. The folder
     is the git repository root when there is one (a session started in src/api is the
     repo's, and a worktree is its main repo's). Attaches to an existing same-name
-    project instead of making a duplicate. None for the home directory or above."""
+    project instead of making a duplicate. None for the home directory or above, and
+    for a folder of projects."""
     if _is_home_or_above(cwd):
         return None
     folder = git_root(cwd) or cwd.rstrip("/")
     repository = find_repository_by_path(conn, folder)
     if repository is not None:
         return repository
+    if _is_folder_of_projects(folder):
+        return None
     name = os.path.basename(folder) or folder
-    project = get_or_create_project(conn, name)
-    return get_or_create_repository(conn, project["id"], folder)
+    project = get_or_create_project(conn, name, commit=commit)
+    return get_or_create_repository(conn, project["id"], folder, commit=commit)
 
 
 def _repository_for_session_cwd(conn: sqlite3.Connection, cwd: str | None):
