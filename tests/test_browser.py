@@ -663,3 +663,42 @@ def test_a_note_spans_the_notes_list_instead_of_a_narrow_column(server, tmp_path
     note_width, list_width = _in_browser(f"{server}/decisions/{decision_id}", ".note-body", act,
                                          window_size=(1280, 900))
     assert note_width >= list_width * 0.8
+
+
+def test_merge_cant_be_sent_until_a_project_is_chosen(server, tmp_path):
+    conn = db.get_connection()
+    project = _project(conn, tmp_path)
+    db.get_or_create_project(conn, "globex")
+    url = f"{server}/projects/{project['id']}/settings"
+
+    form = 'form[action$="/merge"]'
+
+    async def act(js):
+        await js(f"document.querySelector('{form} button[type=submit]').click()")
+        await asyncio.sleep(1)
+        return (await js("location.pathname"), await js("!!document.querySelector('dialog.modal[open]')"),
+                await js(f"document.querySelector('{form}').checkValidity()"))
+
+    path, confirm_open, valid = _in_browser(url, form, act)
+
+    assert path == f"/projects/{project['id']}/settings" and not confirm_open and valid is False
+    assert db.get_project_name(db.get_connection(), project["id"]) == "acme"
+
+
+def test_the_priority_and_autonomy_hints_follow_the_choice(server, tmp_path):
+    conn = db.get_connection()
+    project = _project(conn, tmp_path)
+
+    async def act(js):
+        hints = []
+        for select_id, value, hint_id in (("priority-select", "hot", "priority-hint"),
+                                          ("autonomy-select", "plan", "autonomy-hint")):
+            await js(f"var s = document.getElementById('{select_id}'); s.value = '{value}';"
+                     "s.dispatchEvent(new Event('change', {bubbles: true}))")
+            hints.append(await js(f"document.getElementById('{hint_id}').textContent"))
+        return hints
+
+    priority, autonomy = _in_browser(f"{server}/projects/{project['id']}/settings", "#priority-select", act)
+
+    assert priority.startswith("Ranks first in Now")
+    assert autonomy.startswith("Agents read and plan")

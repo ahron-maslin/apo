@@ -4,6 +4,7 @@
 
 {% set autonomy_labels = {"ask": "Ask first", "edits": "Accept file edits", "plan": "Plan only"} %}
 {% set autonomy_hints = {"ask": "Agents stop and ask before every edit and command, as a claude you open yourself would.", "edits": "File edits go through; commands still ask.", "plan": "Agents read and plan, and change nothing."} %}
+{% set priority_hints = {"hot": "Ranks first in Now and notifies at once.", "normal": "Ranks and notifies as usual.", "background": "Ranks last in Now and never notifies."} %}
 
 {% block tab %}
 <div class="settings-page">
@@ -20,7 +21,7 @@
       <label class="field-label" for="brief-links">Links, one per line</label>
       <textarea id="brief-links" class="textarea" name="links" rows="2" data-submit-shortcut placeholder="Repo https://github.com/…&#10;Site https://…">{% for link in brief.links %}{{ link.label }} {{ link.url }}
 {% endfor %}</textarea>
-      <div><button type="submit" class="btn btn--primary btn--sm">Save</button></div>
+      <div><button type="submit" class="btn btn--secondary btn--sm">Save</button></div>
     </form>
   </section>
 
@@ -38,12 +39,12 @@
           <option value="">Automatic ({{ status_labels[status.suggested] }})</option>
           {% for value in statuses %}<option value="{{ value }}"{% if status.overridden and status.value == value %} selected{% endif %}>{{ status_labels[value] }}</option>{% endfor %}
         </select>
-        <input class="input" name="note" value="{{ status.note or '' }}" placeholder="Why (optional)" aria-label="Why">
+        <input class="input" name="note" value="{{ status.note or '' }}" placeholder="Why you set it (optional)" aria-label="Why you set it">
         <label class="field-label" for="priority-select">Priority</label>
-        <select id="priority-select" class="input" name="priority">
+        <select id="priority-select" class="input" name="priority" aria-describedby="priority-hint" data-hints='{{ priority_hints | tojson }}'>
           {% for value in priorities %}<option value="{{ value }}"{% if priority == value %} selected{% endif %}>{{ value | capitalize }}</option>{% endfor %}
         </select>
-        <p class="field-hint">{{ {"hot": "Ranks first in Now and notifies at once.", "normal": "Ranks and notifies as usual.", "background": "Ranks last in Now and never notifies."}[priority] }}</p>
+        <p class="field-hint" id="priority-hint">{{ priority_hints[priority] }}</p>
         <div><button type="submit" class="btn btn--secondary btn--sm">Save</button></div>
       </form>
     </div>
@@ -58,12 +59,12 @@
       <form method="post" action="/projects/{{ p.id }}/autonomy" class="form-stack agents-here-mode">
         <label class="field-label" for="autonomy-select">Background sessions started from the dashboard</label>
         <div class="agents-here-row">
-          <select id="autonomy-select" class="input" name="autonomy">
+          <select id="autonomy-select" class="input" name="autonomy" aria-describedby="autonomy-hint" data-hints='{{ autonomy_hints | tojson }}'>
             {% for value in autonomies %}<option value="{{ value }}"{% if autonomy == value %} selected{% endif %}>{{ autonomy_labels[value] }}</option>{% endfor %}
           </select>
           <button type="submit" class="btn btn--secondary btn--sm">Save</button>
         </div>
-        <p class="field-hint">{{ autonomy_hints[autonomy] }} Applies to New work's start-now, Apply in background, and resumes. A <code>claude</code> you open yourself keeps your own settings.</p>
+        <p class="field-hint"><span id="autonomy-hint">{{ autonomy_hints[autonomy] }}</span> Applies to New work's start-now, Apply in background, and resumes. A <code>claude</code> you open yourself keeps your own settings.</p>
       </form>
       <h4 class="subsection-title">Standing rules</h4>
       <p class="hint">Answers you'd give every time. Agents read them before filing, and follow them instead of asking.</p>
@@ -178,18 +179,29 @@
         <input id="rename-to" class="input" name="name" value="{{ p.name }}" required autocomplete="off">
         <button type="submit" class="btn btn--secondary btn--sm">Rename</button>
       </form>
-      {% if others %}
-        <form method="post" action="/projects/{{ p.id }}/merge" class="settings-inline"
-              data-confirm="Move everything in {{ p.name }} into the chosen project? {{ p.name }} becomes an alias of it.">
-          <label class="field-label" for="merge-into">Merge into</label>
-          <select id="merge-into" class="input" name="into" required>
-            {% for name in others %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
-          </select>
-          <button type="submit" class="btn btn--secondary btn--sm">Merge</button>
-        </form>
-      {% endif %}
     </div>
   </section>
+
+  {% if others %}
+  <section class="settings-row" id="merge" aria-labelledby="merge-heading">
+    <div class="settings-label">
+      <h3 id="merge-heading">Merge into another project</h3>
+      <p class="hint">When {{ p.name }} turns out to be the same project as another one.</p>
+    </div>
+    <div class="settings-body">
+      <form method="post" action="/projects/{{ p.id }}/merge" class="settings-inline"
+            data-confirm="Merge {{ p.name }} into the project you chose? Everything in it moves there, and {{ p.name }} becomes another name for it. There's no undo.">
+        <label class="sr-only" for="merge-into">Project to merge {{ p.name }} into</label>
+        <select id="merge-into" class="input" name="into" required>
+          <option value="">Choose a project…</option>
+          {% for name in others %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
+        </select>
+        <button type="submit" class="btn btn--secondary btn--sm">Merge</button>
+      </form>
+      <p class="field-hint">Its decisions, tasks, goals, rules, sessions and folders move to the project you choose. Agents still filing as {{ p.name }} land there.</p>
+    </div>
+  </section>
+  {% endif %}
 
   <section class="settings-row" id="archive" aria-labelledby="archive-heading">
     <div class="settings-label">

@@ -663,6 +663,17 @@
     dialog.querySelector('[value="cancel"]').focus();
   }, true);
 
+  // --- A select's hint follows the choice (data-hints: {value: hint}, shown in its aria-describedby) ---
+
+  document.addEventListener("change", function (event) {
+    var select = event.target;
+    if (!select.matches || !select.matches("select[data-hints]")) return;
+    var hint = document.getElementById(select.getAttribute("aria-describedby"));
+    var hints;
+    try { hints = JSON.parse(select.dataset.hints); } catch (e) { return; }
+    if (hint && hints[select.value]) hint.textContent = hints[select.value];
+  });
+
   // --- Select all for the bulk bar (rows are checkboxes bound to the form by id) ---
 
   document.addEventListener("change", function (event) {

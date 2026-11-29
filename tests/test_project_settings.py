@@ -143,3 +143,64 @@ def test_another_projects_folder_cant_be_moved_from_here(client, acme):
 
     assert resp.status_code == 303 and "error=" in resp.headers["location"]
     assert db.get_repository(db.get_connection(), folder["id"])["local_path"] == folder["local_path"]
+
+
+# --- Audit: merging, and hints that follow the choice ---
+
+
+def _section(html, section_id):
+    return re.search(rf'<section[^>]*id="{section_id}".*?</section>', html, re.S).group(0)
+
+
+def test_merging_starts_with_no_project_chosen(client, acme):
+    html = client.get(f"/projects/{acme['id']}/settings").text
+
+    picker = re.search(r'<select[^>]*name="into"[^>]*>(.*?)</select>', html, re.S)
+    assert "required" in picker.group(0).split(">")[0]
+    options = re.findall(r"<option[^>]*>", picker.group(1))
+    assert options[0].startswith('<option value=""')
+    assert all("selected" not in o for o in options[1:])
+
+
+def test_merging_has_its_own_section_apart_from_the_name(client, acme):
+    html = client.get(f"/projects/{acme['id']}/settings").text
+
+    assert f'action="/projects/{acme["id"]}/merge"' in _section(html, "merge")
+    assert "/merge" not in _section(html, "name")
+
+
+@pytest.mark.parametrize("into", ["", "no-such-project", "acme"])
+def test_a_merge_that_cant_happen_comes_back_with_the_reason(client, acme, into):
+    resp = client.post(f"/projects/{acme['id']}/merge", data={"into": into}, follow_redirects=False)
+
+    assert resp.status_code == 303
+    assert resp.headers["location"].startswith(f"/projects/{acme['id']}/settings?error=")
+    assert db.get_project_name(db.get_connection(), acme["id"]) == "acme"
+
+
+@pytest.mark.parametrize("select_id, hint_id, values", [
+    ("priority-select", "priority-hint", ("hot", "normal", "background")),
+    ("autonomy-select", "autonomy-hint", ("ask", "edits", "plan")),
+])
+def test_each_choices_hint_is_on_the_page_for_the_hint_to_follow_it(client, acme, select_id, hint_id, values):
+    import html as html_lib
+    import json
+
+    page = client.get(f"/projects/{acme['id']}/settings").text
+
+    select = re.search(rf'<select[^>]*id="{select_id}"[^>]*>', page).group(0)
+    assert f'aria-describedby="{hint_id}"' in select
+    hints = json.loads(html_lib.unescape(re.search(r"data-hints='([^']*)'", select).group(1)))
+    assert set(hints) == set(values) and all(hints.values())
+    assert f'id="{hint_id}"' in page
+
+
+def test_merging_a_project_with_standing_rules_carries_them_over(client, acme):
+    conn = db.get_connection()
+    globex = db.find_project(conn, "globex")
+    db.add_standing_rule(conn, acme["id"], "Use Postgres")
+
+    resp = client.post(f"/projects/{acme['id']}/merge", data={"into": "globex"}, follow_redirects=False)
+
+    assert resp.status_code == 303 and resp.headers["location"] == f"/projects/{globex['id']}"
+    assert [r["text"] for r in db.list_standing_rules(db.get_connection(), globex["id"])] == ["Use Postgres"]
