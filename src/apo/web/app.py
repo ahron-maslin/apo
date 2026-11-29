@@ -1152,13 +1152,14 @@ def project_linear_project_route(project_id: int, linear_project: str = Form(...
     """Checked against the team's own projects, so only one of those can be stored."""
     conn = db.get_connection()
     _project_row(conn, project_id)
+    back = f"/projects/{project_id}/settings#linear-goals"
     try:
         choices = linear_client.list_projects(linear_client.get_team_id())
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=f"Couldn't reach Linear: {exc}") from exc
+        return _with_param(back, "error", f"Couldn't reach Linear: {exc}")
     chosen = next((lp for lp in choices if lp["id"] == linear_project), None)
     if chosen is None:
-        raise HTTPException(status_code=400, detail="That isn't one of your Linear team's projects.")
+        return _with_param(back, "error", "That isn't one of your Linear team's projects.")
     db.set_linear_project(conn, project_id, chosen["id"], chosen["name"])
     return RedirectResponse(f"/projects/{project_id}/settings#linear-goals", status_code=303)
 
@@ -1325,16 +1326,19 @@ def rename_project_route(project_id: int, name: str = Form("")):
 
 
 @app.post("/projects/{project_id}/merge")
-def merge_project_route(project_id: int, into: str = Form(...)):
+def merge_project_route(project_id: int, into: str = Form("")):
     conn = db.get_connection()
     _project_row(conn, project_id)
+    back = f"/projects/{project_id}/settings#merge"
+    if not into.strip():
+        return _with_param(back, "error", "Choose the project to merge into.")
     target = db.find_project(conn, into)
     if target is None:
-        raise HTTPException(status_code=400, detail=f"No project named {into!r}")
+        return _with_param(back, "error", f"There's no project called {into}.")
     try:
         db.merge_projects(conn, project_id, target["id"])
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return _with_param(back, "error", str(exc))
     return RedirectResponse(f"/projects/{target['id']}", status_code=303)
 
 

@@ -3775,7 +3775,7 @@ def merge_projects(conn: sqlite3.Connection, from_project_id: int, into_project_
     sessions = conn.execute(
         "UPDATE sessions SET project_id = ? WHERE project_id = ?", (into_project_id, from_project_id)
     ).rowcount
-    for table in ("project_aliases", "outcomes", "events"):
+    for table in ("project_aliases", "outcomes", "standing_rules", "notifications", "events"):
         conn.execute(f"UPDATE {table} SET project_id = ? WHERE project_id = ?", (into_project_id, from_project_id))
     conn.execute("DELETE FROM projects WHERE id = ?", (from_project_id,))
     conn.commit()
