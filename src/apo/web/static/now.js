@@ -133,7 +133,7 @@
     } else if (/^[1-9]$/.test(event.key) && row) {
       handled = click(row, 'button[name="option"][value="' + (parseInt(event.key, 10) - 1) + '"]');
     } else if (event.key === "y" && row) {
-      handled = click(row, 'button[value="recommendation"]');
+      handled = click(row, '.now-accept, button[value="recommendation"]');
     } else if (event.key === "e" && row) {
       handled = row.classList.contains("kind-action") || row.classList.contains("kind-review")
         ? click(row, "[data-now-primary]") : false;

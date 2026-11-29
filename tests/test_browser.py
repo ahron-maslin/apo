@@ -702,3 +702,20 @@ def test_the_priority_and_autonomy_hints_follow_the_choice(server, tmp_path):
 
     assert priority.startswith("Ranks first in Now")
     assert autonomy.startswith("Agents read and plan")
+
+
+def test_y_on_now_accepts_the_selected_rows_recommendation(server, tmp_path):
+    conn = db.get_connection()
+    decision_id = db.create_decision_request(conn, project_id=_project(conn, tmp_path)["id"], title="Queue",
+                                             question="Which queue?", recommendation="Use SQLite", confidence=80)
+
+    async def act(js):
+        for key in ("j", "y"):
+            await js(f"document.dispatchEvent(new KeyboardEvent('keydown', {{key: '{key}', bubbles: true}}))")
+        await asyncio.sleep(2)
+        return await js("location.pathname")
+
+    _in_browser(f"{server}/", "[data-now-row]", act)
+
+    answer = db.get_decision_request(db.get_connection(), decision_id)["answer_text"] or ""
+    assert "Use SQLite" in answer
