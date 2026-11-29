@@ -148,6 +148,128 @@ def test_upgrading_drops_a_home_directory_registration_with_no_decisions(db_path
     assert session["project_id"] is None and session["repository_id"] is None
 
 
+# --- A folder of projects ---
+#
+# Live incident: one session run in ~/projects registered it as a project named
+# "projects". A session started later in ~/projects/third-temple-blender, before its
+# `git init`, matched it as a subfolder and was filed under "projects". A decision
+# filed from such a session lands in ~/projects/.claude/decisions/, where its own
+# folder never sees the answer.
+
+
+def _folder_of_projects(tmp_path):
+    folder = tmp_path / "projects"
+    _git_repo(folder / "older")
+    return folder
+
+
+def _session_row(conn, claude_session_id):
+    return conn.execute(
+        "SELECT sessions.project_id, sessions.repository_id, projects.name AS project_name FROM sessions "
+        "LEFT JOIN projects ON projects.id = sessions.project_id WHERE claude_session_id = ?",
+        (claude_session_id,),
+    ).fetchone()
+
+
+def test_a_folder_of_projects_is_never_registered_as_a_project(db_path, tmp_path):
+    folder = _folder_of_projects(tmp_path)
+    conn = db.get_connection()
+
+    db.register_session(conn, "in-folder", str(folder))
+
+    assert _session_row(conn, "in-folder")["project_id"] is None
+    assert conn.execute("SELECT COUNT(*) FROM repositories").fetchone()[0] == 0
+
+
+def test_a_new_folder_next_to_other_projects_is_its_own_project(db_path, tmp_path):
+    folder = _folder_of_projects(tmp_path)
+    (folder / "newthing").mkdir()
+    conn = db.get_connection()
+    db.register_session(conn, "in-folder", str(folder))
+
+    db.register_session(conn, "in-new", str(folder / "newthing"))
+
+    assert _session_row(conn, "in-new")["project_name"] == "newthing"
+    repo = db.find_repository_by_path(conn, str(folder / "newthing"))
+    assert repo["local_path"] == str(folder / "newthing")
+
+
+def test_a_plain_folder_with_no_repositories_inside_is_still_a_project(db_path, tmp_path):
+    notes = tmp_path / "notes"
+    (notes / "drafts").mkdir(parents=True)
+    conn = db.get_connection()
+
+    db.register_session(conn, "in-notes", str(notes))
+
+    assert _session_row(conn, "in-notes")["project_name"] == "notes"
+
+
+def _registered_folder_of_projects(conn, folder):
+    project = db.get_or_create_project(conn, "projects")
+    repo = db.create_repository(conn, project["id"], "projects", str(folder))
+    return project, repo
+
+
+def _old_session(conn, claude_session_id, project, repo, cwd):
+    conn.execute(
+        "INSERT INTO sessions (claude_session_id, project_id, repository_id, cwd, status, started_at, last_seen_at) "
+        "VALUES (?, ?, ?, ?, 'ended', '2026-11-28T00:00:00+00:00', '2026-11-28T00:00:00+00:00')",
+        (claude_session_id, project["id"], repo["id"], cwd),
+    )
+    conn.execute(
+        "INSERT INTO events (occurred_at, verb, actor, project_id, session_id, summary) "
+        "VALUES ('2026-11-28T00:00:00+00:00', 'session.started', 'agent', ?, ?, 'Session started')",
+        (project["id"], claude_session_id),
+    )
+
+
+def _upgrade(conn):
+    conn.execute("PRAGMA user_version = 24")
+    conn.commit()
+    return db.get_connection()
+
+
+def test_upgrading_drops_a_folder_of_projects_and_moves_its_sessions_to_their_own_folders(db_path, tmp_path):
+    folder = _folder_of_projects(tmp_path)
+    (folder / "newthing").mkdir()
+    conn = db.get_connection()
+    project, repo = _registered_folder_of_projects(conn, folder)
+    older = db.get_or_create_project(conn, "older")
+    db.create_repository(conn, older["id"], "older", str(folder / "older"))
+    _old_session(conn, "in-new", project, repo, str(folder / "newthing"))
+    _old_session(conn, "in-older", project, repo, str(folder / "older"))
+    _old_session(conn, "in-folder", project, repo, str(folder))
+    _old_session(conn, "in-gone", project, repo, str(folder / "deleted-since"))
+
+    conn = _upgrade(conn)
+
+    assert "projects" not in {r["name"] for r in conn.execute("SELECT name FROM projects")}
+    assert db.find_repository_by_path(conn, str(folder)) is None
+    assert _session_row(conn, "in-new")["project_name"] == "newthing"
+    assert _session_row(conn, "in-older")["project_name"] == "older"
+    for stranded in ("in-folder", "in-gone"):
+        row = _session_row(conn, stranded)
+        assert row["project_id"] is None and row["repository_id"] is None, stranded
+    events = dict(conn.execute("SELECT session_id, project_id FROM events WHERE verb = 'session.started'").fetchall())
+    assert events["in-new"] == _session_row(conn, "in-new")["project_id"]
+    assert events["in-folder"] is None
+
+
+@pytest.mark.parametrize("on_record", ["decision", "goal"])
+def test_upgrading_keeps_a_folder_of_projects_with_something_on_record(db_path, tmp_path, on_record):
+    folder = _folder_of_projects(tmp_path)
+    conn = db.get_connection()
+    project, repo = _registered_folder_of_projects(conn, folder)
+    if on_record == "decision":
+        db.create_decision_request(conn, project_id=project["id"], repository_id=repo["id"], title="Q", question="Q?")
+    else:
+        db.create_outcome(conn, project_id=project["id"], title="Ship it")
+
+    conn = _upgrade(conn)
+
+    assert db.find_repository_by_path(conn, str(folder))["id"] == repo["id"]
+
+
 # --- A folder that was renamed or moved ---
 #
 # Live incident: ~/projects/passiveIncome2 was renamed to ~/projects/basari. Its row
