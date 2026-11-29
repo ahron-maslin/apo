@@ -193,3 +193,14 @@ def test_each_choices_hint_is_on_the_page_for_the_hint_to_follow_it(client, acme
     hints = json.loads(html_lib.unescape(re.search(r"data-hints='([^']*)'", select).group(1)))
     assert set(hints) == set(values) and all(hints.values())
     assert f'id="{hint_id}"' in page
+
+
+def test_merging_a_project_with_standing_rules_carries_them_over(client, acme):
+    conn = db.get_connection()
+    globex = db.find_project(conn, "globex")
+    db.add_standing_rule(conn, acme["id"], "Use Postgres")
+
+    resp = client.post(f"/projects/{acme['id']}/merge", data={"into": "globex"}, follow_redirects=False)
+
+    assert resp.status_code == 303 and resp.headers["location"] == f"/projects/{globex['id']}"
+    assert [r["text"] for r in db.list_standing_rules(db.get_connection(), globex["id"])] == ["Use Postgres"]
