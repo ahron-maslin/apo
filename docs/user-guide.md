@@ -213,7 +213,7 @@ When an agent closes an item or a task from the repo, the item says where the wo
 
 **Merge** on a finished item merges its branch (the one the agent named with `branch`, else the one it closed the item from) into the default branch. It's plain git, no agent: the page shows the exact command first. The merge happens in the checkout that has the default branch, which must have no uncommitted changes to tracked files; if the default branch isn't checked out anywhere, a fast-forward just moves it, and anything else merges in a temporary checkout that is removed afterwards. A conflict is backed out and the page names the files, so nothing is left half-merged. Nothing is pushed.
 
-**Ready to merge** on a project's Overview lists every local branch with commits its main branch doesn't have, newest first, each with how far ahead and behind it is, the worktree it's checked out in, the item it belongs to, and the files it would likely conflict in. Each has the same Merge button. The section only appears when something is waiting.
+**Ready to merge** on a project's Overview lists every local branch with commits its main branch doesn't have, newest first, each with how far ahead and behind it is, the worktree it's checked out in, the item it belongs to, and the files it would likely conflict in. Each has the same Merge button. A branch whose work is already in the main branch another way, squash-merged or with the main branch restarted from its files, isn't listed. A branch with no history in common with the main branch is listed without a Merge button: git won't merge it, and forcing it would bring its whole history in. The section only appears when something is waiting.
 
 ### Apply in background
 
