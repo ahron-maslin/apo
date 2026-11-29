@@ -1214,6 +1214,26 @@ def permission_mode_for_path(conn: sqlite3.Connection, path: str) -> str | None:
     return AUTONOMY_MODES[project_autonomy(conn, repository["project_id"])] if repository else None
 
 
+def claude_profile_for_path(conn: sqlite3.Connection, path: str) -> Path | None:
+    """The Claude Code profile a background session started in `path` runs under: the
+    one keeping the transcript of its project's latest session. A session started in a
+    terminal ran with the folder's own environment, so it counts before a background
+    one, which may have been started from anywhere."""
+    from apo import claude_runtime
+
+    repository = find_repository_by_path(conn, path)
+    if repository is None:
+        return None
+    for row in conn.execute(
+        "SELECT claude_session_id FROM sessions WHERE project_id = ? "
+        "ORDER BY agent_kind IS 'background', last_seen_at DESC LIMIT 20", (repository["project_id"],),
+    ).fetchall():
+        profile = claude_runtime.session_profile(row["claude_session_id"])
+        if profile:
+            return profile
+    return None
+
+
 def list_standing_rules(conn: sqlite3.Connection, project_id: int) -> list[dict]:
     return [dict(r) for r in conn.execute(
         "SELECT * FROM standing_rules WHERE project_id = ? AND retired_at IS NULL ORDER BY id", (project_id,))]
