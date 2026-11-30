@@ -429,6 +429,9 @@ templates.env.globals["page_query"] = lambda request: urlencode(
     [(k, v) for k, v in request.query_params.multi_items() if k != "bulk"])
 # A second dashboard run against a copy of the data (APO_PREVIEW=1) says so on every page.
 templates.env.globals["is_preview"] = config.is_preview
+NOW_STALE_DAYS = 14
+templates.env.globals["stale_days"] = NOW_STALE_DAYS
+templates.env.tests["stale_for_now"] = lambda stuck: bool(stuck) and stuck["days"] >= NOW_STALE_DAYS
 templates.env.filters["ago"] = _humanize_delta
 templates.env.filters["tokens"] = _tokens
 

@@ -105,6 +105,12 @@
     </section>
   {% endif %}
 
+  {% set shown = namespace(n=0) %}{% for lane, heading, hint, glyph in lanes %}{% if q[lane] %}{% set shown.n = shown.n + 1 %}{% endif %}{% endfor %}
+  {% if shown.n %}
+  <nav class="now-lanes" aria-label="Jump to a lane">
+    {% for lane, heading, hint, glyph in lanes %}{% if q[lane] %}<a href="#lane-{{ lane }}"><span aria-hidden="true">{{ glyph }}</span> {{ heading }} <span class="count-chip">{{ q[lane] | length }}</span></a>{% endif %}{% endfor %}
+  </nav>
+  {% endif %}
   {% for lane, heading, hint, glyph in lanes %}{% set items = q[lane] %}{% if items and lane == "in_transit" %}
   <details class="section now-lane lane-in_transit now-transit disclosure">
     <summary>{{ icon("chevron-right", cls="chev") }}{{ items | length }} answer{{ "s" if items | length != 1 }} on {{ "their" if items | length != 1 else "its" }} way to {{ "agents" if items | length != 1 else "an agent" }}</summary>
@@ -115,16 +121,30 @@
     </div>
   </details>
   {% elif items %}
+  {% set fresh = items | rejectattr("stuck", "stale_for_now") | list %}
+  {% set stale = items | selectattr("stuck", "stale_for_now") | list %}
   <section class="section now-lane lane-{{ lane }}" aria-labelledby="lane-{{ lane }}">
     <div class="section-head">
       <h2 class="section-title" id="lane-{{ lane }}">{{ heading }} <span class="count-chip">{{ items | length }}</span></h2>
       <p class="hint">{{ hint }}</p>
     </div>
+    {% if fresh %}
     <div class="now-list surface">
-      {% for item in items %}
+      {% for item in fresh %}
       {% include "_now_item.html" %}
       {% endfor %}
     </div>
+    {% endif %}
+    {% if stale %}
+    <details class="now-stale disclosure">
+      <summary>{{ icon("chevron-right", cls="chev") }}Stale ({{ stale | length }}) <span class="muted">waiting {{ stale_days }}+ days</span></summary>
+      <div class="now-list surface">
+        {% for item in stale %}
+        {% include "_now_item.html" %}
+        {% endfor %}
+      </div>
+    </details>
+    {% endif %}
   </section>
   {% endif %}{% endfor %}
 
