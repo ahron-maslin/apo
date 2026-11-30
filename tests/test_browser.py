@@ -732,3 +732,17 @@ def test_accept_shows_the_whole_suggestion_on_now(server, tmp_path):
         return await js("(() => { const t = document.querySelector('.now-accept-text'); return t.scrollWidth <= t.clientWidth + 1; })()")
 
     assert _in_browser(f"{server}/", ".now-accept-text", act, window_size=(1280, 900)) is True
+
+
+def test_x_ticks_the_selected_row_on_work(server, tmp_path):
+    conn = db.get_connection()
+    project = _project(conn, tmp_path)
+    task = db.create_task(conn, project_id=project["id"], title="Write the migration")
+
+    async def act(js):
+        for key in ("j", "x"):
+            await js(f"document.dispatchEvent(new KeyboardEvent('keydown', {{key: '{key}', bubbles: true}}))")
+        await asyncio.sleep(0.3)
+        return await js(f"document.querySelector('input.bulk-check[value=\"{task}\"]').checked")
+
+    assert _in_browser(f"{server}/projects/{project['id']}/work", "[data-keyitem]", act) is True
