@@ -65,6 +65,19 @@ def test_a_session_page_links_its_task_and_what_it_asked(client, world):
     assert f'href="/decisions/{world["asked"]}"' in asker
 
 
+def test_a_session_page_lists_finished_work_by_number_only(client, world):
+    conn = db.get_connection()
+    db.complete_task(conn, world["task"], note="Built it")
+    open_task = db.create_task(conn, project_id=world["project"]["id"], title="Write the receipts email")
+    db.claim_task(conn, open_task, "worker-0001-aaaa")
+
+    worker = _connections(client.get(f"/sessions/{world['worker']}").text)
+
+    assert "Write the receipts email" in worker
+    assert f'href="/decisions/{world["task"]}"' in worker
+    assert "Build checkout" not in re.sub(r'title="[^"]*"', "", worker)
+
+
 def test_reply_comes_before_the_conversation_on_a_session_page(client, world):
     html = client.get(f"/sessions/{world['worker']}").text
 

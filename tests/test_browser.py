@@ -734,6 +734,25 @@ def test_accept_shows_the_whole_suggestion_on_now(server, tmp_path):
     assert _in_browser(f"{server}/", ".now-accept-text", act, window_size=(1280, 900)) is True
 
 
+def test_a_long_suggestion_leaves_the_title_room_on_work(server, tmp_path):
+    conn = db.get_connection()
+    project = _project(conn, tmp_path)
+    db.create_decision_request(conn, project_id=project["id"], title="Do we add safety limits to the prod database?",
+                               question="Which?", confidence=80,
+                               recommendation="Yes to all four limits; keep logical replication until someone "
+                                              "confirms it is unused, then drop it and the slot it holds.")
+
+    async def act(js):
+        await js("document.querySelectorAll('details.work-needs-you-rows').forEach(d => d.open = true)")
+        return await js("(() => { const row = document.querySelector('.work-needs-you-rows .history-item');"
+                        " const title = row.querySelector(':scope > div:not(.work-row-end)');"
+                        " return title.getBoundingClientRect().width / row.getBoundingClientRect().width; })()")
+
+    share = _in_browser(f"{server}/projects/{project['id']}/work", ".work-needs-you-rows", act, window_size=(1280, 900))
+
+    assert share > 0.3
+
+
 def test_x_ticks_the_selected_row_on_work(server, tmp_path):
     conn = db.get_connection()
     project = _project(conn, tmp_path)
