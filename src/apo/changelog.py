@@ -356,6 +356,31 @@ def merge_branch(path: str, branch: str) -> dict:
             _git(path, "worktree", "prune")
 
 
+def clean_up_branch(path: str, branch: str) -> dict:
+    """After a merge: remove the added worktree the branch is checked out in, then delete
+    the branch, with git's own safety: a worktree with changes or untracked files stays,
+    and so does a branch git doesn't count as merged. The repository's own folder is never
+    removed."""
+    result = {"worktree": None, "worktree_removed": False, "branch_deleted": False, "error": None}
+    trees = worktrees(path)
+    main = trees[0]["path"] if trees else None
+    where = next((w["path"] for w in trees if w["branch"] == branch), None)
+    if where and where == main:
+        return {**result, "error": f"{branch} is checked out in the repository's own folder, so it was kept."}
+    if where:
+        result["worktree"] = where
+        out = _git(path, "worktree", "remove", where)
+        if not out or out.returncode != 0:
+            reason = (out.stderr.strip() if out else "") or "git failed"
+            return {**result, "error": f"Kept the worktree {_home(where)}: {reason}"}
+        result["worktree_removed"] = True
+    out = _git(path, "branch", "-d", branch)
+    if not out or out.returncode != 0:
+        reason = (out.stderr.strip() if out else "") or "git failed"
+        return {**result, "error": f"Kept the branch {branch}: {reason}"}
+    return {**result, "branch_deleted": True}
+
+
 def has_pull_requests_cache(path: str) -> bool:
     return os.path.realpath(path) in _pr_cache
 

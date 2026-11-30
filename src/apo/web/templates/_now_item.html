@@ -18,6 +18,8 @@
         <a class="now-title" href="/sessions/{{ item.session.id }}">{{ item.title }}</a>
       {% elif item.outcome %}
         <a class="now-title" href="/outcomes/{{ item.outcome.id }}">{{ item.title }}</a>
+      {% elif item.href %}
+        <a class="now-title" href="{{ item.href }}">{{ item.title }}</a>
       {% else %}
         <span class="now-title">{{ item.title }}</span>
       {% endif %}
@@ -116,6 +118,16 @@
         <input type="hidden" name="next" value="{{ item_next }}">
         <button type="submit" class="btn btn--secondary btn--sm" data-now-primary>{{ icon("check") }}It arrived</button>
       </form>
+    {% elif item.kind == "land" %}
+      {% if item.blocked %}<p class="hint">{{ item.blocked }}</p>{% else %}
+      <form method="post" action="/projects/{{ item.project_id }}/branches/merge" class="inline-form now-actions"
+            data-confirm="Merge {{ item.branch }} into {{ item.default_branch }}?">
+        <input type="hidden" name="next" value="{{ item_next }}">
+        <input type="hidden" name="repository" value="{{ item.repository_id }}"><input type="hidden" name="branch" value="{{ item.branch }}">
+        <button type="submit" class="btn btn--primary btn--sm" data-now-primary>Merge</button>
+        <label class="inline-check"><input type="checkbox" name="clean_up" value="1" checked> then delete the branch and its worktree</label>
+      </form>
+      {% endif %}
     {% elif item.kind == "review" %}
       <form method="post" action="/sessions/{{ item.session.id }}/reviewed" class="inline-form now-actions">
         <input type="hidden" name="next" value="{{ item_next }}">

@@ -8,7 +8,7 @@
   var POLL_MS = 10000;
   var IDLE_APPLY_MS = 150000;
   var HIDDEN_APPLY_MS = 30000;
-  var LANES = ["problems", "your_move", "asks", "in_transit", "review"];
+  var LANES = ["problems", "your_move", "ready_to_land", "asks", "in_transit", "review"];
 
   var root = document.querySelector("[data-now]");
   if (!root) return;

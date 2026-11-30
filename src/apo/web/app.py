@@ -231,12 +231,62 @@ def refresh_changelogs() -> None:
         changelog.refresh_pull_requests(row["local_path"])
 
 
+LANDING_MAX_AGE = 120
+_landing_cache: dict[int, tuple[float, list[dict]]] = {}
+
+
+def _landing(conn, project_id: int) -> list[dict]:
+    """The project's branches waiting to be merged (_ready_to_merge, flattened), cached for
+    a couple of minutes: Now and the project list read it on every refresh."""
+    cached = _landing_cache.get(project_id)
+    if cached and time.monotonic() - cached[0] < LANDING_MAX_AGE:
+        return cached[1]
+    return _remember_landing(project_id, _ready_to_merge(conn, project_id, db.project_repositories(conn, project_id)))
+
+
+def _remember_landing(project_id: int, repos: list[dict]) -> list[dict]:
+    branches = [{**b, "repository_id": r["folder"]["id"], "default_branch": r["default_branch"], "blocked": r["blocked"]}
+                for r in repos for b in r["branches"]]
+    _landing_cache[project_id] = (time.monotonic(), branches)
+    return branches
+
+
+def _land_items(conn, project_id: int | None) -> list[dict]:
+    """Now's Ready to land: finished work on a branch the default branch doesn't have yet."""
+    rows = conn.execute("SELECT id, name FROM projects WHERE archived_at IS NULL"
+                        + (" AND id = ?" if project_id else ""), (project_id,) if project_id else ()).fetchall()
+    items = []
+    for row in rows:
+        for b in _landing(conn, row["id"]):
+            if b["unrelated"]:
+                continue
+            href = (f"/decisions/{b['item']['id']}" if b.get("item") else
+                    f"/sessions/{b['session']['id']}" if b.get("session") else f"/projects/{row['id']}#ready-to-merge")
+            items.append({
+                "key": f"land:{row['id']}:{b['branch']}", "kind": "land", "project_id": row["id"],
+                "project_name": row["name"], "title": b["item"]["title"] if b.get("item") else b["branch"],
+                "href": href, "branch": b["branch"], "repository_id": b["repository_id"],
+                "default_branch": b["default_branch"], "blocked": b["blocked"], "conflicts": b["conflicts"],
+                "since": b["at"], "reason": f"{b['ahead']} commit{'s' if b['ahead'] != 1 else ''} on {b['branch']} "
+                                            f"not in {b['default_branch']}" + (f" · may conflict in {', '.join(b['conflicts'])}" if b["conflicts"] else ""),
+            })
+    return sorted(items, key=lambda i: i["since"] or "", reverse=True)
+
+
+def refresh_landing() -> None:
+    conn = db.get_connection()
+    for row in conn.execute("SELECT id FROM projects WHERE archived_at IS NULL").fetchall():
+        _landing_cache.pop(row["id"], None)
+        _landing(conn, row["id"])
+
+
 async def changelog_loop() -> None:
     while True:
         await asyncio.sleep(CHANGELOG_SECONDS)
         if _last_viewed_at and time.monotonic() - _last_viewed_at < WATCHED_WINDOW_SECONDS:
             try:
                 await asyncio.to_thread(refresh_changelogs)
+                await asyncio.to_thread(refresh_landing)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -600,6 +650,7 @@ def now(request: Request, project: str | None = None):
     conn = db.get_connection()
     project_id, project_name = _project_filter(conn, project)
     queue = db.now_queue(conn, project_id=project_id)
+    queue["ready_to_land"] = _land_items(conn, project_id)
     return templates.TemplateResponse(
         request, "now.html",
         {"active_nav": "now", "q": queue, "count": _now_count(queue), "away": _away_digest(conn),
@@ -630,8 +681,10 @@ def api_now(project: str | None = None):
     # now.js only polls from a visible tab: that's watching, so it counts as a visit.
     db.set_ui_state(conn, "last_visit_at", datetime.now(timezone.utc).isoformat())
     db.set_ui_state(conn, "last_visit_seq", str(db.latest_event_seq(conn)))
-    queue = db.now_queue(conn, project_id=_project_filter(conn, project)[0])
-    lanes = ("problems", "your_move", "asks", "in_transit", "review")
+    project_id = _project_filter(conn, project)[0]
+    queue = db.now_queue(conn, project_id=project_id)
+    queue["ready_to_land"] = _land_items(conn, project_id)
+    lanes = ("problems", "your_move", "ready_to_land", "asks", "in_transit", "review")
     return {
         **{lane: [_item_json(i) for i in queue[lane]] for lane in lanes},
         "quiet": queue["quiet"], "your_move_minutes": queue["your_move_minutes"], "count": _now_count(queue),
@@ -682,6 +735,8 @@ def projects_page(request: Request, archived: int = 0, new_project_error: str | 
     _mark_viewed()
     conn = db.get_connection()
     overview = db.project_overview(conn, include_archived=bool(archived))
+    for p in overview:
+        p["to_merge"] = 0 if p["archived"] else sum(1 for b in _landing(conn, p["id"]) if not b["unrelated"])
     live = [p for p in overview if not p["archived"]]
     root = config.get_projects_root()
     return templates.TemplateResponse(request, "all_overview.html", {
@@ -1114,13 +1169,15 @@ def _merged_redirect(back: str, result: dict) -> RedirectResponse:
     if not result["ok"]:
         return _with_param(back, "merge_error", result["error"])
     base, _, anchor = back.partition("#")
-    query = urlencode({"merged": result["branch"], "into": result["into"]})
+    query = urlencode({"merged": result["branch"], "into": result["into"],
+                       **({"cleaned": result["cleaned"]} if result.get("cleaned") else {})})
     return RedirectResponse(f"{base}{'&' if '?' in base else '?'}{query}" + (f"#{anchor}" if anchor else ""),
                             status_code=303)
 
 
 @app.post("/projects/{project_id}/branches/merge")
-def merge_branch_route(project_id: int, repository: int = Form(...), branch: str = Form(...)):
+async def merge_branch_route(project_id: int, repository: int = Form(...), branch: str = Form(...),
+                             clean_up: str | None = Form(None), next: str | None = Form(None)):
     """Merge a branch into the default branch with plain git: no agent involved."""
     conn = db.get_connection()
     _project_row(conn, project_id)
@@ -1128,11 +1185,41 @@ def merge_branch_route(project_id: int, repository: int = Form(...), branch: str
     result = changelog.merge_branch(folder["local_path"], branch)
     item = db.items_by_branch(conn, project_id, [branch]).get(branch)
     _record_merge(conn, project_id, item["id"] if item else None, result)
-    return _merged_redirect(f"/projects/{project_id}#ready-to-merge", result)
+    if result["ok"] and clean_up:
+        result["cleaned"] = await _clean_up_after_merge(conn, folder["local_path"], branch)
+    _landing_cache.pop(project_id, None)
+    return _merged_redirect(_safe_next(next, f"/projects/{project_id}#ready-to-merge"), result)
+
+
+async def _clean_up_after_merge(conn, path: str, branch: str) -> str:
+    """Stop the idle background sessions in the branch's worktree, then remove the worktree
+    and delete the branch. Anything else still running there keeps it all in place."""
+    where = next((w["path"] for w in changelog.worktrees(path) if w["branch"] == branch), None)
+    if where:
+        inside = [s for s in db.list_sessions(conn) if s.get("cwd") and _path_under(s["cwd"], where)]
+        for s in inside:
+            if s["agent_kind"] == "background" and s["agent_id"] and s["display_status"] == "idle":
+                try:
+                    await asyncio.to_thread(_stop_background, s["claude_session_id"], s["agent_id"])
+                except claude_runtime.LaunchError:
+                    pass
+                else:
+                    s["stopped"] = True
+        if any(not s.get("stopped") for s in inside):
+            return f"Kept {branch} and its worktree: a session is still open there."
+    outcome = changelog.clean_up_branch(path, branch)
+    if outcome["error"]:
+        return outcome["error"]
+    return f"Deleted {branch}" + (" and removed its worktree" if outcome["worktree_removed"] else "") + "."
+
+
+def _path_under(path: str, folder: str) -> bool:
+    path, folder = os.path.realpath(path), os.path.realpath(folder)
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
 
 
 @app.post("/decisions/{decision_id}/merge")
-def merge_item_branch(decision_id: int):
+async def merge_item_branch(decision_id: int, clean_up: str | None = Form(None)):
     """Merge the branch a closed item's work is on, the same way as on the project page."""
     conn = db.get_connection()
     item = db.get_decision_request(conn, decision_id)
@@ -1145,6 +1232,9 @@ def merge_item_branch(decision_id: int):
     repository = db.get_repository(conn, merge["repository_id"])
     result = changelog.merge_branch(repository["local_path"], merge["branch"])
     _record_merge(conn, item["project_id"], decision_id, result)
+    if result["ok"] and clean_up:
+        result["cleaned"] = await _clean_up_after_merge(conn, repository["local_path"], merge["branch"])
+    _landing_cache.pop(item["project_id"], None)
     return _merged_redirect(back, result)
 
 

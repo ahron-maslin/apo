@@ -2198,7 +2198,21 @@ def complete_task(
         _item_event(conn, task_id, "item.completed", "Done" if outcome != "partial" else "Partly done",
                     actor=by, detail=note)
         _sync_repo_files(conn, task_id)
+        if completion.get("left_for_human"):
+            _leave_for_human(conn, task_id, completion["left_for_human"])
     return bool(cur.rowcount)
+
+
+def _leave_for_human(conn: sqlite3.Connection, task_id: int, text: str) -> int:
+    """What a finished task left for you, as an action on your Now: as text on the task
+    alone, nothing would ever bring it back to you."""
+    task = get_decision_request(conn, task_id)
+    first = next((line.strip() for line in text.splitlines() if line.strip()), text.strip())
+    return create_decision_request(
+        conn, project_id=task["project_id"], repository_id=task["repository_id"], kind="action",
+        title=f"Left for you by #{task_id}: {first[:80]}", question=f"{text}\n\nFrom #{task_id} {task['title']}.",
+        requested_by="agent", outcome_id=task.get("outcome_id"),
+    )
 
 
 def retry_task(conn: sqlite3.Connection, task_id: int, note: str | None = None, by: str = "human") -> bool:

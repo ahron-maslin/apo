@@ -63,7 +63,7 @@ def test_now_lists_finished_work_waiting_to_be_merged(client, acme, repo):
 
     html = client.get("/").text
 
-    lane = re.search(r'<section[^>]*id="lane-ready_to_land".*?</section>', html, re.S)
+    lane = re.search(r'<section class="section now-lane lane-ready_to_land".*?</section>', html, re.S)
     assert lane and "checkout-flow" in lane.group(0)
     assert f'action="/projects/{acme["id"]}/branches/merge"' in lane.group(0)
 

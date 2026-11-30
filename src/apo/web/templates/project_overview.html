@@ -98,6 +98,7 @@
                 <input type="hidden" name="repository" value="{{ r.folder.id }}">
                 <input type="hidden" name="branch" value="{{ b.branch }}">
                 <button type="submit" class="btn btn--sm {{ 'btn--secondary' if b.conflicts else 'btn--primary' }}"{% if r.blocked %} disabled{% endif %}>Merge into {{ r.default_branch }}</button>
+                <label class="inline-check"><input type="checkbox" name="clean_up" value="1" checked> then delete the branch and its worktree</label>
               </form>
               {% endif %}
             </li>

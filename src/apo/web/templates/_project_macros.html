@@ -35,7 +35,7 @@
     {{ health_dot(p.health) }}
     {% set folder = (p.path or "").rstrip("/").split("/")[-1] %}
     <a class="project-row-name" href="/projects/{{ p.id }}">{{ p.name }}{% if folder and folder != p.name %} <span class="project-row-folder">{{ folder }}/</span>{% endif %}</a>
-    <span class="project-row-counts">{{ p.counts_line or health_labels[p.health] }}</span>
+    <span class="project-row-counts">{{ p.counts_line or health_labels[p.health] }}{% if p.to_merge %} · <a href="/projects/{{ p.id }}#ready-to-merge">{{ p.to_merge }} to merge</a>{% endif %}</span>
     <span class="muted project-row-when">
       {%- if p.oldest_open %}oldest open {{ p.oldest_open | ago }} · {% endif %}active {{ p.last_activity | ago }}
     </span>
