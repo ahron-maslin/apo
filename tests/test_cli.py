@@ -1,6 +1,9 @@
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 
 
@@ -647,3 +650,204 @@ def test_answering_into_a_missing_folder_says_so_instead_of_claiming_it_was_writ
     assert "Written to" not in answer.stdout
     assert f'apo repo-move "{old}" <new path>' in answer.stdout
     assert not old.exists()
+
+
+def _search_world(db, tmp_path):
+    conn = db.get_connection()
+    acme = db.get_or_create_project(conn, "acme")
+    beta = db.get_or_create_project(conn, "beta")
+    for project in (acme, beta):
+        (tmp_path / project["name"]).mkdir()
+        db.ensure_repository_for_project(conn, project["id"], str(tmp_path / project["name"]))
+    alpha = db.create_decision_request(conn, project_id=acme["id"], title="Stripe webhook alpha", question="Retry?")
+    beta_task = db.create_task(conn, project_id=beta["id"], title="Stripe webhook beta")
+    db.add_label(conn, beta_task, "payments")
+    db.cancel_request(conn, beta_task, "Not needed")
+    return alpha, beta_task
+
+
+def test_search_prints_one_line_per_hit_of_every_kind(db_path, tmp_path):
+    import os
+
+    from apo import db
+
+    env = dict(os.environ, APO_DB=str(db_path))
+    conn = db.get_connection()
+    project = db.get_or_create_project(conn, "acme")
+    db.ensure_repository_for_project(conn, project["id"], str(tmp_path))
+    item = db.create_decision_request(conn, project_id=project["id"], title="Stripe webhook retries",
+                                      question="Retry failed deliveries?")
+    db.create_decision_request(conn, project_id=project["id"], title="Unrelated", question="Something else?")
+    db.register_session(conn, "5f2c91aa-0b1e-4c2d-8e3f-000000000001", str(tmp_path))
+    db.record_session_summary(conn, "5f2c91aa-0b1e-4c2d-8e3f-000000000001", "Wired the webhook handler",
+                              title="Webhook handler")
+    db.create_outcome(conn, project["id"], "Webhooks never drop")
+
+    found = run_cli("search", "webhook", env=env)
+
+    assert found.returncode == 0, found.stderr
+    lines = found.stdout.splitlines()
+    assert len(lines) == 3, found.stdout
+    item_line = next(line for line in lines if f"#{item}" in line)
+    assert all(part in item_line for part in ("decision", "OPEN", "acme", "Stripe webhook retries"))
+    session_line = next(line for line in lines if "5f2c91aa" in line)
+    assert "session" in session_line and "Webhook handler" in session_line and "acme" in session_line
+    assert "5f2c91aa-0b1e" not in session_line
+    outcome_line = next(line for line in lines if "Webhooks never drop" in line)
+    assert "outcome" in outcome_line and "ACTIVE" in outcome_line
+
+
+def test_search_finds_an_item_by_number_even_when_closed_and_a_session_by_the_start_of_its_id(db_path, tmp_path):
+    import os
+
+    from apo import db
+
+    env = dict(os.environ, APO_DB=str(db_path))
+    conn = db.get_connection()
+    project = db.get_or_create_project(conn, "acme")
+    db.ensure_repository_for_project(conn, project["id"], str(tmp_path))
+    task = db.create_task(conn, project_id=project["id"], title="Build checkout")
+    db.complete_task(conn, task, note="Done")
+    db.register_session(conn, "asker-0002-bbbb", str(tmp_path))
+
+    by_hash = run_cli("search", f"#{task}", env=env)
+    by_number = run_cli("search", str(task), env=env)
+    by_session = run_cli("search", "asker-00", env=env)
+
+    assert by_hash.returncode == 0, by_hash.stderr
+    assert len(by_hash.stdout.splitlines()) == 1
+    assert f"#{task}" in by_hash.stdout and "RESOLVED" in by_hash.stdout and "Build checkout" in by_hash.stdout
+    assert f"#{task}" in by_number.stdout.splitlines()[0]
+    assert "session" in by_session.stdout and "asker-00" in by_session.stdout
+
+
+def test_search_keeps_a_quoted_phrase_together(db_path, tmp_path):
+    import os
+
+    from apo import db
+
+    env = dict(os.environ, APO_DB=str(db_path))
+    conn = db.get_connection()
+    project = db.get_or_create_project(conn, "acme")
+    db.ensure_repository_for_project(conn, project["id"], str(tmp_path))
+    db.create_decision_request(conn, project_id=project["id"], title="Ship it now", question="Go?")
+    db.create_decision_request(conn, project_id=project["id"], title="Should it ship", question="Go?")
+
+    phrase = run_cli("search", "ship it", env=env).stdout
+    words = run_cli("search", "ship", "it", env=env).stdout
+
+    assert "Ship it now" in phrase and "Should it ship" not in phrase
+    assert "Ship it now" in words and "Should it ship" in words
+
+
+def test_search_takes_the_dashboards_filters(db_path, tmp_path, capsys):
+    from apo import cli, db
+
+    alpha, beta_task = _search_world(db, tmp_path)
+
+    def search(*args):
+        cli.main(["search", *args])
+        return capsys.readouterr().out
+
+    assert f"#{alpha}" in search("stripe", "--status", "open")
+    assert f"#{beta_task}" not in search("stripe", "--status", "open")
+    assert f"#{beta_task}" in search("stripe", "--status", "cancelled")
+    assert f"#{alpha}" not in search("stripe", "--project", "beta")
+    assert f"#{beta_task}" in search("stripe", "--project", "beta")
+    assert f"#{beta_task}" in search("stripe", "--owner", "agent")
+    assert f"#{beta_task}" not in search("stripe", "--owner", "me")
+    assert f"#{alpha}" not in search("stripe", "--label", "payments")
+    assert f"#{beta_task}" in search("stripe", "--label", "payments")
+    assert "Nothing found" in search("stripe", "--since", "2999-01-01")
+    both = search("stripe", "--until", "2999-01-01")
+    assert f"#{alpha}" in both and f"#{beta_task}" in both
+    recent = search("stripe", "--since", "7d")
+    assert f"#{alpha}" in recent and f"#{beta_task}" in recent
+    assert len(search("stripe", "--limit", "1").splitlines()) == 1
+    listed = search("--project", "beta")
+    assert f"#{beta_task}" in listed and f"#{alpha}" not in listed
+
+
+def test_search_refuses_a_bad_date_an_unknown_project_and_an_unknown_owner(db_path, tmp_path, capsys):
+    from apo import cli, db
+
+    _search_world(db, tmp_path)
+
+    with pytest.raises(SystemExit) as bad_date:
+        cli.main(["search", "stripe", "--since", "yesterday"])
+    assert bad_date.value.code == 1 and "YYYY-MM-DD" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as unknown:
+        cli.main(["search", "stripe", "--project", "nosuch"])
+    assert unknown.value.code == 1 and "No project named 'nosuch'" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as owner:
+        cli.main(["search", "stripe", "--owner", "someone"])
+    assert owner.value.code == 2
+
+
+def test_search_with_nothing_found_says_so_and_exits_0(db_path):
+    import os
+
+    found = run_cli("search", "zebra", env=dict(os.environ, APO_DB=str(db_path)))
+
+    assert found.returncode == 0, found.stderr
+    assert found.stdout.strip() == "Nothing found."
+
+
+def test_search_without_words_or_filters_prints_usage_instead_of_every_row(db_path, tmp_path):
+    import os
+
+    from apo import db
+
+    _search_world(db, tmp_path)
+
+    bare = run_cli("search", env=dict(os.environ, APO_DB=str(db_path)))
+
+    assert bare.returncode == 2
+    assert bare.stdout == ""
+    assert "usage: apo search" in bare.stderr
+
+
+def test_search_json(db_path, tmp_path):
+    import json
+    import os
+
+    from apo import db
+
+    env = dict(os.environ, APO_DB=str(db_path))
+    alpha, beta_task = _search_world(db, tmp_path)
+
+    hits = json.loads(run_cli("search", "stripe", "--json", env=env).stdout)
+
+    alpha_hit = next(h for h in hits if h["kind"] == "item" and h["ref"] == alpha)
+    assert alpha_hit["title"] == "Stripe webhook alpha" and alpha_hit["status"] == "open"
+    assert alpha_hit["project_name"] == "acme" and alpha_hit["href"] == f"/decisions/{alpha}"
+    assert json.loads(run_cli("search", "zebra", "--json", env=env).stdout) == []
+
+
+@pytest.mark.skipif(shutil.which("rg") is None, reason="ripgrep not installed")
+def test_search_transcripts(db_path, tmp_path):
+    import json
+    import os
+
+    from apo import db
+
+    env = dict(os.environ, APO_DB=str(db_path))
+    conn = db.get_connection()
+    project = db.get_or_create_project(conn, "acme")
+    db.ensure_repository_for_project(conn, project["id"], str(tmp_path))
+    db.register_session(conn, "11111111-2222-3333-4444-555555555555", str(tmp_path))
+    folder = tmp_path / "claude-config" / "projects" / "-tmp-acme"
+    folder.mkdir(parents=True)
+    (folder / "11111111-2222-3333-4444-555555555555.jsonl").write_text(
+        json.dumps({"type": "user", "message": {"content": "why does the flux capacitor overheat"}}) + "\n"
+    )
+
+    found = run_cli("search", "--transcripts", "flux", "capacitor", env=env)
+    plain = run_cli("search", "flux", "capacitor", env=env)
+    filtered = run_cli("search", "--transcripts", "flux", "--status", "open", env=env)
+
+    assert found.returncode == 0, found.stderr
+    assert len(found.stdout.splitlines()) == 1
+    assert "transcript" in found.stdout and "11111111" in found.stdout and "acme" in found.stdout
+    assert plain.stdout.strip() == "Nothing found."
+    assert filtered.returncode == 2 and "--transcripts" in filtered.stderr
