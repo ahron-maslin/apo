@@ -12,9 +12,14 @@
       <p class="page-desc">Only recommendations the agent is at least {{ min_confidence }}% sure of, on an option it marked easy to reverse. One-way doors never show up here.</p>
     </div>
   </header>
+  <nav class="accept-thresholds" aria-label="How sure the agent has to be">
+    <span class="muted">At least</span>
+    {% for t in thresholds %}<a href="/accept?min={{ t }}"{% if t == min_confidence %} aria-current="true"{% endif %}>{{ t }}%</a>{% endfor %}
+  </nav>
 
   {% if candidates %}
     <form method="post" action="/accept" class="form-stack">
+      <input type="hidden" name="min" value="{{ min_confidence }}">
       <ul class="history-list surface accept-list">
         {% for d in candidates %}
           <li class="history-item accept-item">

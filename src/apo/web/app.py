@@ -1577,17 +1577,18 @@ def lightning_round(request: Request, minutes: float | None = None, keys: str | 
 
 
 @app.get("/accept")
-def bulk_accept_page(request: Request):
+def bulk_accept_page(request: Request, min: int | None = None):
     conn = db.get_connection()
+    threshold = db.bulk_accept_threshold(min if min is not None else db.BULK_ACCEPT_MIN_CONFIDENCE)
     return templates.TemplateResponse(request, "accept.html", {
-        "active_nav": "now", "candidates": db.bulk_accept_candidates(conn),
-        "min_confidence": db.BULK_ACCEPT_MIN_CONFIDENCE,
+        "active_nav": "now", "candidates": db.bulk_accept_candidates(conn, min_confidence=threshold),
+        "min_confidence": threshold, "thresholds": sorted({db.BULK_ACCEPT_MIN_CONFIDENCE, 75, 70, 60, db.BULK_ACCEPT_FLOOR}, reverse=True),
     })
 
 
 @app.post("/accept")
-def bulk_accept_route(ids: list[int] = Form([])):
-    db.bulk_accept(db.get_connection(), ids)
+def bulk_accept_route(ids: list[int] = Form([]), min: str = Form("")):
+    db.bulk_accept(db.get_connection(), ids, min_confidence=db.bulk_accept_threshold(min or db.BULK_ACCEPT_MIN_CONFIDENCE))
     return RedirectResponse("/", status_code=303)
 
 

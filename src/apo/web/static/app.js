@@ -560,6 +560,8 @@
       current.querySelector("[data-key-pin]").click();
     } else if (event.key === "e" && current && current.querySelector("[data-key-done]")) {
       current.querySelector("[data-key-done]").click();
+    } else if (event.key === "x" && current && current.querySelector("input.bulk-check")) {
+      current.querySelector("input.bulk-check").click();
     } else return;
     event.preventDefault();
   });

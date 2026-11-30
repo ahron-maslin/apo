@@ -253,10 +253,10 @@ The plan is fixed when the round starts. Answering doesn't pull new items into t
 
 When agents are sure, you shouldn't have to click through each one. **Accept in bulk** (`b` on Now, **…** → Accept in bulk, or `accept all` in the palette) lists the open decisions where:
 
-- the agent is at least 85% sure, and
+- the agent is at least 85% sure (lower it on the page, down to 50%, when you trust a project's agents), and
 - it marked its pick as **easy to reverse**.
 
-Unknown reversibility counts as a one-way door and never shows up here. Uncheck anything you want to look at properly, then accept the rest.
+Unknown reversibility counts as a one-way door and never shows up here, at any threshold. Uncheck anything you want to look at properly, then accept the rest.
 
 ## Projects
 
@@ -466,7 +466,7 @@ Press `?` on any page for this list.
 | Now | `j`/`k` move · `↵` open · `1`–`9` option · `y` accept · `e` done / reviewed · `a` answer · `s` snooze · `c` copy resume command · `r` apply updates · `t` 5-minute round · `b` accept in bulk |
 | A decision or action page | `1`–`9` option · `y` accept · `d` you decide · `e` done · `a` answer · `c` copy resume command · `n` next item (opened from Now) |
 | Lightning round | `↵` accept / done · `1`–`9` · `d` · `a` · `s` snooze · `n` skip · `Esc` leave |
-| All projects, Work and Search lists | `j`/`k` move · `↵` or `o` open · `p` pin (Projects) · `e` done (a Do it row on Work) |
+| All projects, Work, Agents and Search lists | `j`/`k` move · `↵` or `o` open · `p` pin (Projects) · `e` done (a Do it row on Work) · `x` tick for the bulk bar (Work) |
 | Projects pages | `1`–`5` tabs · `[` / `]` step through All projects and each project · `a` add work (Work) · and for one project: `p` pin · `o` open in Now (Overview) · `b` new work is a bug (Work) |
 
 ## For agents

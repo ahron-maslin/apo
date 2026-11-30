@@ -4456,6 +4456,15 @@ def time_boxed_plan(queue: dict, minutes: float | None) -> list[dict]:
 
 
 BULK_ACCEPT_MIN_CONFIDENCE = 85
+# Accept in bulk can be loosened on its page, never below this.
+BULK_ACCEPT_FLOOR = 50
+
+
+def bulk_accept_threshold(value) -> int:
+    try:
+        return max(BULK_ACCEPT_FLOOR, min(100, int(value)))
+    except (TypeError, ValueError):
+        return BULK_ACCEPT_MIN_CONFIDENCE
 
 
 def bulk_accept_candidates(conn: sqlite3.Connection, project_id: int | None = None,
@@ -4488,9 +4497,10 @@ def bulk_accept_candidates(conn: sqlite3.Connection, project_id: int | None = No
     return candidates
 
 
-def bulk_accept(conn: sqlite3.Connection, ids: Iterable[int]) -> list[int]:
+def bulk_accept(conn: sqlite3.Connection, ids: Iterable[int],
+                min_confidence: int = BULK_ACCEPT_MIN_CONFIDENCE) -> list[int]:
     """Eligibility is checked again here, not trusted from the form."""
-    eligible = {d["id"]: d for d in bulk_accept_candidates(conn)}
+    eligible = {d["id"]: d for d in bulk_accept_candidates(conn, min_confidence=bulk_accept_threshold(min_confidence))}
     accepted = []
     for decision_id in ids:
         d = eligible.get(decision_id)

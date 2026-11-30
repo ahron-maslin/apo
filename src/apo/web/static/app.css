@@ -1587,3 +1587,6 @@ a.stat:hover { background: var(--surface-2); }
 .steps-done { margin-top: var(--s-5); }
 .steps-done > summary { cursor: pointer; font-size: var(--fs-sm); color: var(--text-2); }
 .steps-done[open] > summary { margin-bottom: var(--s-2); }
+.accept-thresholds { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0 0 var(--s-4); font-size: var(--fs-sm); }
+.accept-thresholds a { padding: 2px var(--s-2); border-radius: var(--r-sm); text-decoration: none; color: var(--text-2); }
+.accept-thresholds a[aria-current="true"] { background: var(--surface-2); color: var(--text); font-weight: 600; }
