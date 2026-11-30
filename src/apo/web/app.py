@@ -1002,9 +1002,9 @@ def all_agents_page(request: Request):
         "active_nav": "agents"})
 
 
-AGENT_STAGES = (("needs_you", "Needs you", "Stopped on you: a decision, an action, a permission or a question"),
-                ("running", "Running", "In the middle of a turn"),
-                ("finished", "Finished", "Turn done: reply, follow up, merge its work, or stop it"))
+AGENT_STAGES = (("needs_you", "Needs you", "Stopped on you"),
+                ("running", "Running", "Mid-turn"),
+                ("finished", "Finished", "Turn done"))
 
 
 def _agents_board(conn, project_id: int | None) -> dict:

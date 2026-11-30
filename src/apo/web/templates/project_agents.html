@@ -4,7 +4,7 @@
 {% block tab %}
 {% include "_agents_board.html" %}
 {% if not p.archived %}
-  <p class="hint start-hint">To start one, add it under <a href="/projects/{{ p.id }}/work#new-work">New work</a> with “Start an agent on it now”, so what it was asked to do stays on the Work tab.</p>
+  <p class="hint start-hint">Start one from <a href="/projects/{{ p.id }}/work#new-work">New work</a>.</p>
 {% endif %}
 {% endblock %}
 

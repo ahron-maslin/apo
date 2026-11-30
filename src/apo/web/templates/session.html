@@ -56,10 +56,13 @@
   {% if has_links %}
   <section class="section" id="connections" aria-label="What this session is linked to">
     <dl class="surface meta-list connections-list">
-      {% if links.working %}<dt>Working on</dt>
-        <dd>{% for i in links.working %}<a href="/decisions/{{ i.id }}">{{ ref(i.id) }}{{ i.title }}</a> <span class="muted">{{ i.status | replace("_", " ") }}</span>{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}
-      {% if links.asked %}<dt>Asked you</dt>
-        <dd>{% for i in links.asked %}<a href="/decisions/{{ i.id }}">{{ ref(i.id) }}{{ i.title }}</a> <span class="muted">{{ "waiting on you" if i.status == "open" else i.status | replace("_", " ") }}</span>{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}
+      {% for key, label in (("working", "Working on"), ("asked", "Asked you")) %}{% if links[key] %}
+        {% set live = links[key] | rejectattr("status", "in", ["resolved", "cancelled"]) | list %}
+        {% set closed = links[key] | selectattr("status", "in", ["resolved", "cancelled"]) | list %}
+        <dt>{{ label }}</dt>
+        <dd>{% for i in live %}<a href="/decisions/{{ i.id }}">{{ ref(i.id) }}{{ i.title }}</a>{% if key == "asked" and i.status == "open" %} <span class="muted">waiting on you</span>{% endif %}<br>{% endfor %}
+          {%- if closed %}<span class="muted connections-closed">Closed:{% for i in closed %} <a href="/decisions/{{ i.id }}" title="{{ i.title }}">#{{ i.id }}</a>{% endfor %}</span>{% endif %}</dd>
+      {% endif %}{% endfor %}
       {% if links.goals %}<dt>Goal</dt>
         <dd>{% for g in links.goals %}<a href="/outcomes/{{ g.id }}">{{ g.title }}</a>{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}
       {% if branch %}<dt>Branch</dt>

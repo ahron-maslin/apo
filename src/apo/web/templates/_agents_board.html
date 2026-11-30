@@ -21,7 +21,7 @@
   <section class="fleet-project fleet-project--wide fleet-stage" id="stage-queued" data-project="__stage_queued__" aria-labelledby="stage-queued-heading">
     <div class="section-head">
       <h2 class="section-title" id="stage-queued-heading">Queued <span class="count-chip">{{ board.queued | length }}</span></h2>
-      <p class="hint">Ready for an agent: start one now, or the next <code>/decisions</code> in its folder picks it up.</p>
+      <p class="hint">Start one, or <code>/decisions</code> picks it up.</p>
     </div>
     <ul class="history-list surface">
       {% for i in board.queued %}

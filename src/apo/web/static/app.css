@@ -755,8 +755,10 @@ a.now-title:hover { text-decoration: underline; }
 .now-meta { margin-left: auto; color: var(--text-3); font-size: var(--fs-sm); white-space: nowrap; font-variant-numeric: tabular-nums; display: inline-flex; align-items: baseline; gap: var(--s-1); }
 [data-now] .now-row .now-reason { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .now-accept { max-width: 100%; }
-.now-accept-text { min-width: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.now-accept-text { min-width: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; line-height: 1.35;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .now-accept { height: auto; min-height: var(--btn-h); padding-block: var(--s-1); }
+.work-row-accept { margin-top: var(--s-2); }
 .now-accept-sure { flex: none; opacity: .85; }
 .now-header-actions { display: flex; align-items: center; gap: var(--s-2); }
 .menu { position: relative; }
