@@ -720,3 +720,15 @@ def test_y_on_now_accepts_the_selected_rows_recommendation(server, tmp_path):
 
     answer = db.get_decision_request(db.get_connection(), decision_id)["answer_text"] or ""
     assert "Use SQLite" in answer
+
+
+def test_accept_shows_the_whole_suggestion_on_now(server, tmp_path):
+    conn = db.get_connection()
+    db.create_decision_request(conn, project_id=_project(conn, tmp_path)["id"], title="Queue", question="Which?",
+                               recommendation="Use SQLite with WAL mode and a single writer process for the job queue",
+                               confidence=80)
+
+    async def act(js):
+        return await js("(() => { const t = document.querySelector('.now-accept-text'); return t.scrollWidth <= t.clientWidth + 1; })()")
+
+    assert _in_browser(f"{server}/", ".now-accept-text", act, window_size=(1280, 900)) is True
