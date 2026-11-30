@@ -112,6 +112,7 @@ def _enrich_sessions(sessions: list[dict]) -> list[dict]:
         s["context_label"] = _tokens(s.get("context_tokens"))
         s["resume_command"] = db.session_resume_command(s) if s["status"] == "ended" else None
         s["terminal_command"] = db.session_terminal_command(s)
+        s["reply_plan"] = db.continue_plan(s)
     return sessions
 
 
@@ -651,6 +652,9 @@ def now(request: Request, project: str | None = None):
     project_id, project_name = _project_filter(conn, project)
     queue = db.now_queue(conn, project_id=project_id)
     queue["ready_to_land"] = _land_items(conn, project_id)
+    for item in queue["problems"] + queue["review"]:
+        if item.get("session"):
+            item["reply_plan"] = db.continue_plan(item["session"])
     return templates.TemplateResponse(
         request, "now.html",
         {"active_nav": "now", "q": queue, "count": _now_count(queue), "away": _away_digest(conn),

@@ -1559,3 +1559,7 @@ form.settings-body { padding: 0; margin: 0; }
 .breadcrumb-next { margin-left: auto; display: inline-flex; align-items: center; gap: var(--s-1); font-size: var(--fs-sm); }
 .new-work-submit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
 .new-work-submit .inline-check { font-size: var(--fs-sm); }
+.reply-box { margin-top: var(--s-2); }
+.reply-box > summary { font-size: var(--fs-sm); color: var(--text-2); cursor: pointer; }
+.reply-box form { margin-top: var(--s-2); padding: 0; }
+.reply-box-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }

@@ -134,6 +134,9 @@
         <button type="submit" class="btn btn--secondary btn--sm" data-now-primary>{{ icon("check") }}Reviewed</button>
         {% if item.session.project_id %}<a class="btn btn--ghost btn--sm" href="/projects/{{ item.session.project_id }}/work?session={{ item.session.id }}#new-work">{{ icon("plus") }}Follow up</a>{% endif %}
       </form>
+      {% if item.reply_plan and item.reply_plan.allowed %}
+        {% with reply_session = item.session, reply_plan = item.reply_plan, reply_next = item_next %}{% include "_reply_form.html" %}{% endwith %}
+      {% endif %}
     {% elif item.kind in ("permission", "input") %}
       <p class="hint">It's waiting in its terminal{% if item.session.cwd %} ({{ item.session.cwd }}){% endif %}.</p>
     {% elif item.kind == "sync" %}
@@ -157,6 +160,12 @@
     {% endif %}
     {% if item.resume_command %}
       <div class="now-actions">
+        {% if item.session and item.reply_plan and item.reply_plan.allowed %}
+          <form method="post" action="/sessions/{{ item.session.id }}/continue" class="inline-form">
+            <input type="hidden" name="next" value="{{ item_next }}"><input type="hidden" name="how" value="resume">
+            <button type="submit" class="btn btn--primary btn--sm" data-now-primary>{{ icon("zap") }}Resume</button>
+          </form>
+        {% endif %}
         <button type="button" class="btn btn--secondary btn--sm" data-copy="{{ item.resume_command }}" title="{{ item.resume_command }}">{{ icon("terminal") }}Copy resume command</button>
       </div>
     {% endif %}

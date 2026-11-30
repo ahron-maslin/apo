@@ -109,6 +109,9 @@
         </form>
       {% endif %}
     </div>
+    {% if s.reply_plan and s.reply_plan.allowed %}
+      {% with reply_session = s, reply_plan = s.reply_plan, reply_next = card_back %}{% include "_reply_form.html" %}{% endwith %}
+    {% endif %}
   {% else %}
     {% include "_resume_actions.html" %}
   {% endif %}
