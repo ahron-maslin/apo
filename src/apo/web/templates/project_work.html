@@ -16,63 +16,11 @@
     {% if not p.archived %}
       <section class="surface aside-panel">
         <h2>New work</h2>
-        <form method="post" action="/projects/{{ p.id }}/items" class="form-stack new-work" enctype="multipart/form-data">
-          <fieldset class="kind-picker">
-            <legend class="field-label">For</legend>
-            <label><input type="radio" name="kind" value="task" checked> An agent</label>
-            <label data-hotkey="b" title="Bug (b)"><input type="radio" name="kind" value="bug"> A bug</label>
-            <label><input type="radio" name="kind" value="me"> Me</label>
-          </fieldset>
-          <label class="field-label" for="work-title">What</label>
-          <input id="work-title" class="input" name="title" required placeholder="Add rate limiting to the API" data-hotkey="a" autocomplete="off">
-          <div class="bug-only form-stack">
-            <label class="field-label" for="work-expected">What you expected (optional)</label>
-            <textarea id="work-expected" class="textarea" name="expected" rows="2"></textarea>
-            <label class="field-label" for="work-steps">Steps to reproduce (optional)</label>
-            <textarea id="work-steps" class="textarea" name="steps" rows="3"></textarea>
-            <label class="field-label" for="work-severity">Severity</label>
-            <select id="work-severity" class="input" name="severity">
-              {% for s in severities %}<option value="{{ s }}"{% if s == "normal" %} selected{% endif %}>{{ s | capitalize }}</option>{% endfor %}
-            </select>
-          </div>
-          <details class="new-work-more disclosure">
-            <summary>{{ icon("chevron-right", cls="chev") }}<span class="not-bug">More: detail, screenshot, goal, due, labels</span><span class="bug-only">What happened, screenshot, goal, due, labels</span></summary>
-            <div class="form-stack new-work-more-body">
-          <label class="field-label" for="work-detail"><span class="not-bug">Detail</span><span class="bug-only">What happened</span> (optional)</label>
-          <div class="composer-box" data-screenshot-picker>
-            <div class="drop-overlay" aria-hidden="true">{{ icon("image") }} Drop to attach</div>
-            <textarea id="work-detail" class="textarea" name="detail" rows="2" data-submit-shortcut></textarea>
-            <div class="attachments not-me" data-screenshot-grid></div>
-            <div class="composer-toolbar not-me">
-              <label class="btn btn--ghost btn--sm attachment-add-btn">
-                <input type="file" name="screenshots" multiple accept="image/png,image/jpeg,image/gif,image/webp"
-                       class="sr-only" data-screenshot-input>
-                {{ icon("paperclip") }}<span>Screenshot</span>
-              </label>
-              <span class="attachment-hint">or paste / drop</span>
-            </div>
-          </div>
-          {% if outcomes %}
-            <label class="field-label" for="work-goal">Goal (optional)</label>
-            <select id="work-goal" class="input" name="outcome">
-              <option value="">None</option>
-              {% for o in outcomes %}<option value="{{ o.id }}">{{ o.title }}</option>{% endfor %}
-            </select>
-          {% endif %}
-          {% if repositories | length > 1 %}{{ folder_select(repositories, folder_default, "work-folder") }}{% endif %}
-          <label class="field-label" for="work-due">Due (optional)</label>
-          <input id="work-due" class="input" type="date" name="due_on">
-          <label class="field-label" for="work-labels">Labels (optional, comma-separated)</label>
-          <input id="work-labels" class="input" name="labels" placeholder="api, billing" autocomplete="off">
-          {% if repositories %}
-            <label class="inline-check not-me"><input type="checkbox" name="run_now" value="1"> Start a background session on it now</label>
-          {% endif %}
-          <p class="field-hint not-me">It becomes READY in the repo's <code>INDEX.md</code> for the next session or <code>/decisions</code>{% if repositories %}, or starts now with {{ {"ask": "your normal permissions", "edits": "Accept file edits", "plan": "Plan only"}[autonomy] }} (set in the project's <a href="/projects/{{ p.id }}/settings#rules">settings</a>){% endif %}.</p>
-          <p class="field-hint me-only">It goes on your Now.</p>
-            </div>
-          </details>
-          <div><button type="submit" class="btn btn--primary btn--sm">Add</button></div>
-        </form>
+        {% set nw_action = "/projects/" ~ p.id ~ "/items" %}
+        {% set nw_outcomes = outcomes %}{% set nw_repositories = repositories %}{% set nw_folder_default = folder_default %}
+        {% set nw_severities = severities %}{% set nw_autonomy = autonomy if repositories else none %}{% set nw_project_id = p.id %}
+        {% set nw_prefill = prefill %}{% set nw_uploads = true %}
+        {% include "_new_work.html" %}
       </section>
     {% endif %}
   </aside>

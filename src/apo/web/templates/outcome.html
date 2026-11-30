@@ -6,6 +6,58 @@
 {% set owner_labels = {"me": "You", "agent": "Agent", "external": "Waiting"} %}
 {% set here = "/outcomes/" ~ outcome.id %}
 
+{% macro step_item(s) %}
+      <li class="step step-{{ s.status }}{{ ' is-blocked' if s.blocked_by and not s.done else '' }}">
+        <span class="step-check" aria-hidden="true">{% if s.done %}{{ icon("check") }}{% elif s.status == "cancelled" %}✕{% elif s.status == "in_progress" %}⟳{% else %}○{% endif %}</span>
+        <div class="step-main">
+          <div class="step-head">
+            <a href="/decisions/{{ s.id }}" class="step-title">{{ ref(s.id) }}{{ s.title }}</a>
+            <span class="owner-pill owner-{{ s.owner }}">{{ owner_labels[s.owner] }}{% if s.owner == "external" and s.waiting_on %}: {{ s.waiting_on }}{% endif %}</span>
+            {% if s.linear_step %}<a class="badge badge--square tone-neutral" href="{{ s.linear_step.url }}" target="_blank" rel="noopener" title="Open in Linear">{{ s.linear_step.identifier }}{{ icon("external") }}</a>{% endif %}
+          </div>
+          <p class="step-meta">
+            {%- if s.status == "cancelled" %}Cancelled{% if s.cancel_reason %} — {{ s.cancel_reason }}{% endif %}
+            {%- elif s.done %}Done{% if s.answer_text and s.answer_text != "Done." %} — {{ s.answer_text }}{% endif %}
+            {%- elif s.status == "in_progress" %}In progress (an agent claimed it {{ s.claimed_at | ago }})
+            {%- elif s.blocked_by %}After {% for b in s.blocked_by %}#{{ b }} {{ titles.get(b, "") }}{{ ", " if not loop.last }}{% endfor %}
+            {%- elif s.owner == "agent" %}Ready for an agent — it's in the repo's .claude/decisions/ as READY
+            {%- elif s.owner == "external" %}Waiting{% if s.follow_up_at %} · check on it {{ s.follow_up_at | clock_day }}{% endif %}
+            {%- else %}Your move{% endif -%}
+          </p>
+          {% if s.done and s.work_location and s.work_location.merged is false %}
+            <p class="step-meta">Work is {{ s.work_location | work_location | code_spans }}.</p>
+          {% endif %}
+          {% if not s.done and s.status != "cancelled" %}
+            <div class="step-actions">
+              {% if s.owner == "agent" and s.status == "open" and not s.blocked_by %}
+                <form method="post" action="/decisions/{{ s.id }}/start" class="inline-form">
+                  <input type="hidden" name="next" value="{{ here }}">
+                  <button type="submit" class="btn btn--secondary btn--sm">{{ icon("zap") }}Start an agent</button>
+                </form>
+              {% endif %}
+              {% if s.owner in ("me", "external") %}
+                <form method="post" action="/items/{{ s.id }}/done" class="inline-form">
+                  <input type="hidden" name="next" value="{{ here }}">
+                  <button type="submit" class="btn btn--secondary btn--sm">{{ icon("check") }}{{ "It arrived" if s.owner == "external" else "Done" }}</button>
+                </form>
+              {% endif %}
+              {% if s.owner in ("me", "agent") %}
+                <form method="post" action="/items/{{ s.id }}/assign" class="inline-form">
+                  <input type="hidden" name="next" value="{{ here }}">
+                  <input type="hidden" name="owner" value="{{ 'agent' if s.owner == 'me' else 'me' }}">
+                  <button type="submit" class="btn btn--ghost btn--sm">{{ "Give to an agent" if s.owner == "me" else "Take it" }}</button>
+                </form>
+              {% endif %}
+              <form method="post" action="/items/{{ s.id }}/cancel" class="inline-form">
+                <input type="hidden" name="next" value="{{ here }}">
+                <button type="submit" class="btn btn--ghost btn--sm">Cancel</button>
+              </form>
+            </div>
+          {% endif %}
+        </div>
+      </li>
+{% endmacro %}
+
 {% block content %}
 <main id="main-content" class="page page--narrow">
   <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/projects#goals">Goals</a> › <a href="/projects/{{ outcome.project_id }}">{{ outcome.project_name }}</a></nav>
@@ -43,53 +95,12 @@
 
   {% if trend.days | length > 1 %}<div class="outcome-trend">{{ burnup(trend, 240, 48) }} {{ stall_warning(trend) }}</div>{% endif %}
 
+  {% set open_steps = progress.steps | rejectattr("done") | rejectattr("status", "equalto", "cancelled") | list %}
+  {% set closed_steps = progress.steps | reject("in", open_steps) | list %}
   <ol class="checklist-steps surface">
-    {% for s in progress.steps %}
-      <li class="step step-{{ s.status }}{{ ' is-blocked' if s.blocked_by and not s.done else '' }}">
-        <span class="step-check" aria-hidden="true">{% if s.done %}{{ icon("check") }}{% elif s.status == "cancelled" %}✕{% elif s.status == "in_progress" %}⟳{% else %}○{% endif %}</span>
-        <div class="step-main">
-          <div class="step-head">
-            <a href="/decisions/{{ s.id }}" class="step-title">{{ ref(s.id) }}{{ s.title }}</a>
-            <span class="owner-pill owner-{{ s.owner }}">{{ owner_labels[s.owner] }}{% if s.owner == "external" and s.waiting_on %}: {{ s.waiting_on }}{% endif %}</span>
-            {% if s.linear_step %}<a class="badge badge--square tone-neutral" href="{{ s.linear_step.url }}" target="_blank" rel="noopener" title="Open in Linear">{{ s.linear_step.identifier }}{{ icon("external") }}</a>{% endif %}
-          </div>
-          <p class="step-meta">
-            {%- if s.status == "cancelled" %}Cancelled{% if s.cancel_reason %} — {{ s.cancel_reason }}{% endif %}
-            {%- elif s.done %}Done{% if s.answer_text and s.answer_text != "Done." %} — {{ s.answer_text }}{% endif %}
-            {%- elif s.status == "in_progress" %}In progress (an agent claimed it {{ s.claimed_at | ago }})
-            {%- elif s.blocked_by %}After {% for b in s.blocked_by %}#{{ b }} {{ titles.get(b, "") }}{{ ", " if not loop.last }}{% endfor %}
-            {%- elif s.owner == "agent" %}Ready for an agent — it's in the repo's .claude/decisions/ as READY
-            {%- elif s.owner == "external" %}Waiting{% if s.follow_up_at %} · check on it {{ s.follow_up_at | clock_day }}{% endif %}
-            {%- else %}Your move{% endif -%}
-          </p>
-          {% if s.done and s.work_location and s.work_location.merged is false %}
-            <p class="step-meta">Work is {{ s.work_location | work_location | code_spans }}.</p>
-          {% endif %}
-          {% if not s.done and s.status != "cancelled" %}
-            <div class="step-actions">
-              {% if s.owner in ("me", "external") %}
-                <form method="post" action="/items/{{ s.id }}/done" class="inline-form">
-                  <input type="hidden" name="next" value="{{ here }}">
-                  <button type="submit" class="btn btn--secondary btn--sm">{{ icon("check") }}{{ "It arrived" if s.owner == "external" else "Done" }}</button>
-                </form>
-              {% endif %}
-              {% if s.owner in ("me", "agent") %}
-                <form method="post" action="/items/{{ s.id }}/assign" class="inline-form">
-                  <input type="hidden" name="next" value="{{ here }}">
-                  <input type="hidden" name="owner" value="{{ 'agent' if s.owner == 'me' else 'me' }}">
-                  <button type="submit" class="btn btn--ghost btn--sm">{{ "Give to an agent" if s.owner == "me" else "Take it" }}</button>
-                </form>
-              {% endif %}
-              <form method="post" action="/items/{{ s.id }}/cancel" class="inline-form">
-                <input type="hidden" name="next" value="{{ here }}">
-                <button type="submit" class="btn btn--ghost btn--sm">Cancel</button>
-              </form>
-            </div>
-          {% endif %}
-        </div>
-      </li>
+    {% for s in open_steps %}{{ step_item(s) }}
     {% else %}
-      <li class="step muted">No steps yet — add the first below.</li>
+      <li class="step muted">{{ "Every step is closed." if closed_steps else "No steps yet — add the first below." }}</li>
     {% endfor %}
   </ol>
 
@@ -125,13 +136,24 @@
     </form>
   </section>
 
+  {% if closed_steps %}
+  <details class="steps-done disclosure">
+    <summary>{{ icon("chevron-right", cls="chev") }}{{ closed_steps | selectattr("done") | list | length }} done{% set cancelled = closed_steps | rejectattr("done") | list | length %}{% if cancelled %}, {{ cancelled }} cancelled{% endif %}</summary>
+    <ol class="checklist-steps surface">
+      {% for s in closed_steps %}{{ step_item(s) }}{% endfor %}
+    </ol>
+  </details>
+  {% endif %}
+
+
+
   {% if sessions %}
     <section class="section" aria-labelledby="outcome-sessions-heading">
       <div class="section-head"><h2 class="section-title" id="outcome-sessions-heading">Sessions on this</h2></div>
       <ul class="history-list surface">
         {% for s in sessions %}
           <li class="history-item"><span class="badge">{{ s.status_label or (s.display_status | replace("_", " ") | capitalize) }}</span>
-            <div><a href="/projects/agents#session-card-{{ s.id }}">{{ s.title or s.claude_session_id[:8] }}</a></div>
+            <div><a href="/sessions/{{ s.id }}">{{ s.title or s.claude_session_id[:8] }}</a></div>
             <time datetime="{{ s.last_seen_at }}">{{ s.last_seen_at | ago }}</time></li>
         {% endfor %}
       </ul>

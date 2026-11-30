@@ -35,7 +35,7 @@
     {{ health_dot(p.health) }}
     {% set folder = (p.path or "").rstrip("/").split("/")[-1] %}
     <a class="project-row-name" href="/projects/{{ p.id }}">{{ p.name }}{% if folder and folder != p.name %} <span class="project-row-folder">{{ folder }}/</span>{% endif %}</a>
-    <span class="project-row-counts">{{ p.counts_line or health_labels[p.health] }}</span>
+    <span class="project-row-counts">{{ p.counts_line or health_labels[p.health] }}{% if p.to_merge %} · <a href="/projects/{{ p.id }}#ready-to-merge">{{ p.to_merge }} to merge</a>{% endif %}</span>
     <span class="muted project-row-when">
       {%- if p.oldest_open %}oldest open {{ p.oldest_open | ago }} · {% endif %}active {{ p.last_activity | ago }}
     </span>
@@ -95,6 +95,12 @@
       {{ label_chips(i.labels, next) }}{{ note_count_badge(i.note_count) }}
       {% if i.summary and i.summary != i.title %}<div class="now-reason">{{ i.summary }}</div>{% endif %}
       {% if i.effort_text %}<div class="now-reason">Took {{ i.effort_text }}</div>{% endif %}
+      {% if i.kind == "decision" and i.recommendation and i.state == "Decide" %}
+        <form method="post" action="/decisions/{{ i.id }}/answer" class="work-row-accept">
+          <input type="hidden" name="choice" value="recommendation"><input type="hidden" name="next" value="{{ next }}">
+          <button type="submit" class="btn btn--secondary btn--sm now-accept" title="Accept: {{ i.recommendation }}">{{ icon("bulb") }}<span class="now-accept-text">Accept: {{ i.recommendation }}</span></button>
+        </form>
+      {% endif %}
     </div>
     {% set open_row = i.state not in ("Done", "Partly done", "Cancelled") %}
     <div class="work-row-end">
@@ -102,6 +108,13 @@
         <form method="post" action="/decisions/{{ i.id }}/answer" class="inline-form">
           <input type="hidden" name="choice" value="done"><input type="hidden" name="next" value="{{ next }}">
           <button type="submit" class="btn btn--secondary btn--sm" data-key-done aria-label="Done: {{ i.title }}">{{ icon("check") }}Done</button>
+        </form>
+      {% endif %}
+      {% if i.session_id %}<a class="btn btn--ghost btn--sm" href="/sessions/{{ i.session_id }}" aria-label="Watch the session on: {{ i.title }}">{{ icon("terminal") }}Watch</a>{% endif %}
+      {% if i.kind == "task" and i.state == "Ready" and not i.dispatched %}
+        <form method="post" action="/decisions/{{ i.id }}/start" class="inline-form">
+          <input type="hidden" name="next" value="{{ next }}">
+          <button type="submit" class="btn btn--secondary btn--sm" aria-label="Start an agent on: {{ i.title }}">{{ icon("zap") }}Start</button>
         </form>
       {% endif %}
       {% if i.since %}<span class="muted">{{ i.since | ago }}</span>{% endif %}

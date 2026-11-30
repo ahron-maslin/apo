@@ -111,8 +111,38 @@ def _enrich_sessions(sessions: list[dict]) -> list[dict]:
         s["stale_minutes"] = db.STALE_MINUTES
         s["context_label"] = _tokens(s.get("context_tokens"))
         s["resume_command"] = db.session_resume_command(s) if s["status"] == "ended" else None
-        s["terminal_command"] = db.session_resume_command(s) or f"claude --resume {shlex.quote(s['claude_session_id'])}"
+        s["terminal_command"] = db.session_terminal_command(s)
+        s["reply_plan"] = db.continue_plan(s)
     return sessions
+
+
+def _linked_sessions(conn, claude_session_ids) -> dict[str, dict]:
+    """Sessions an item or page links to, as the session cards show them, by claude session id."""
+    ids = [i for i in claude_session_ids if i]
+    return {s["claude_session_id"]: s for s in _enrich_sessions(db.list_sessions(conn, claude_session_ids=ids))}
+
+
+def _profiled(command: str, claude_session_id: str) -> str:
+    """The terminal command, run in the session's own Claude profile when that is neither
+    ~/.claude nor this dashboard's own."""
+    profile = claude_runtime.session_profile(claude_session_id)
+    if not profile or profile in (Path.home() / ".claude", claude_runtime.claude_config_dir()):
+        return command
+    head, joiner, tail = command.rpartition(" && ")
+    return f"{head}{joiner}CLAUDE_CONFIG_DIR={shlex.quote(str(profile))} {tail}"
+
+
+def _session_branch(conn, session: dict) -> dict | None:
+    """The branch the session's folder has checked out, when it isn't the default branch,
+    measured against it (changelog.branch_state)."""
+    if not session.get("cwd") or not session.get("repository_id") or not os.path.isdir(session["cwd"]):
+        return None
+    location = changelog.work_location(session["cwd"])
+    if not location or not location["branch"] or location["branch"] == location["default_branch"]:
+        return None
+    repository = db.get_repository(conn, session["repository_id"])
+    state = changelog.branch_state(repository["local_path"], location["branch"]) if repository else None
+    return {**state, "repository_id": repository["id"]} if state else None
 
 
 def _tokens(count: int | None) -> str | None:
@@ -160,9 +190,16 @@ async def reconcile_loop() -> None:
 
 
 def _start_background(cwd: str, prompt: str, resume: str | None = None) -> str | None:
-    """Every background session apo starts runs with its project's autonomy."""
-    mode = db.permission_mode_for_path(db.get_connection(), cwd)
-    return claude_runtime.start_background(cwd, prompt, resume, **({"permission_mode": mode} if mode else {}))
+    """Every background session apo starts runs with its project's autonomy, in the
+    Claude Code profile of the session it resumes or else of its project."""
+    conn = db.get_connection()
+    profile = (resume and claude_runtime.session_profile(resume)) or db.claude_profile_for_path(conn, cwd)
+    options = {"permission_mode": db.permission_mode_for_path(conn, cwd), "profile": profile}
+    return claude_runtime.start_background(cwd, prompt, resume, **{k: v for k, v in options.items() if v})
+
+
+def _stop_background(claude_session_id: str, agent_id: str) -> bool:
+    return claude_runtime.stop_background(agent_id, profile=claude_runtime.session_profile(claude_session_id))
 
 
 def run_scheduled_resumes() -> None:
@@ -195,12 +232,62 @@ def refresh_changelogs() -> None:
         changelog.refresh_pull_requests(row["local_path"])
 
 
+LANDING_MAX_AGE = 120
+_landing_cache: dict[int, tuple[float, list[dict]]] = {}
+
+
+def _landing(conn, project_id: int) -> list[dict]:
+    """The project's branches waiting to be merged (_ready_to_merge, flattened), cached for
+    a couple of minutes: Now and the project list read it on every refresh."""
+    cached = _landing_cache.get(project_id)
+    if cached and time.monotonic() - cached[0] < LANDING_MAX_AGE:
+        return cached[1]
+    return _remember_landing(project_id, _ready_to_merge(conn, project_id, db.project_repositories(conn, project_id)))
+
+
+def _remember_landing(project_id: int, repos: list[dict]) -> list[dict]:
+    branches = [{**b, "repository_id": r["folder"]["id"], "default_branch": r["default_branch"], "blocked": r["blocked"]}
+                for r in repos for b in r["branches"]]
+    _landing_cache[project_id] = (time.monotonic(), branches)
+    return branches
+
+
+def _land_items(conn, project_id: int | None) -> list[dict]:
+    """Now's Ready to land: finished work on a branch the default branch doesn't have yet."""
+    rows = conn.execute("SELECT id, name FROM projects WHERE archived_at IS NULL"
+                        + (" AND id = ?" if project_id else ""), (project_id,) if project_id else ()).fetchall()
+    items = []
+    for row in rows:
+        for b in _landing(conn, row["id"]):
+            if b["unrelated"]:
+                continue
+            href = (f"/decisions/{b['item']['id']}" if b.get("item") else
+                    f"/sessions/{b['session']['id']}" if b.get("session") else f"/projects/{row['id']}#ready-to-merge")
+            items.append({
+                "key": f"land:{row['id']}:{b['branch']}", "kind": "land", "project_id": row["id"],
+                "project_name": row["name"], "title": b["item"]["title"] if b.get("item") else b["branch"],
+                "href": href, "branch": b["branch"], "repository_id": b["repository_id"],
+                "default_branch": b["default_branch"], "blocked": b["blocked"], "conflicts": b["conflicts"],
+                "since": b["at"], "reason": f"{b['ahead']} commit{'s' if b['ahead'] != 1 else ''} on {b['branch']} "
+                                            f"not in {b['default_branch']}" + (f" · may conflict in {', '.join(b['conflicts'])}" if b["conflicts"] else ""),
+            })
+    return sorted(items, key=lambda i: i["since"] or "", reverse=True)
+
+
+def refresh_landing() -> None:
+    conn = db.get_connection()
+    for row in conn.execute("SELECT id FROM projects WHERE archived_at IS NULL").fetchall():
+        _landing_cache.pop(row["id"], None)
+        _landing(conn, row["id"])
+
+
 async def changelog_loop() -> None:
     while True:
         await asyncio.sleep(CHANGELOG_SECONDS)
         if _last_viewed_at and time.monotonic() - _last_viewed_at < WATCHED_WINDOW_SECONDS:
             try:
                 await asyncio.to_thread(refresh_changelogs)
+                await asyncio.to_thread(refresh_landing)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -324,15 +411,6 @@ def _asset(name: str) -> str:
     return f"/static/{name}?v={cached[1]}"
 
 
-def _waiting_by_project(conn) -> dict[str, int]:
-    """Decisions and actions waiting on you in each project: what its Decisions tab counts."""
-    counts: dict[str, int] = {}
-    for i in db.project_work(conn, None)["needs_you"]:
-        if i["kind"] in ("decision", "action"):
-            counts[i["project_name"]] = counts.get(i["project_name"], 0) + 1
-    return counts
-
-
 def _visible_sessions(conn, **kwargs) -> list[dict]:
     return [s for s in db.list_sessions(conn, **kwargs) if not s["ghost"]]
 
@@ -351,6 +429,9 @@ templates.env.globals["page_query"] = lambda request: urlencode(
     [(k, v) for k, v in request.query_params.multi_items() if k != "bulk"])
 # A second dashboard run against a copy of the data (APO_PREVIEW=1) says so on every page.
 templates.env.globals["is_preview"] = config.is_preview
+NOW_STALE_DAYS = 14
+templates.env.globals["stale_days"] = NOW_STALE_DAYS
+templates.env.tests["stale_for_now"] = lambda stuck: bool(stuck) and stuck["days"] >= NOW_STALE_DAYS
 templates.env.filters["ago"] = _humanize_delta
 templates.env.filters["tokens"] = _tokens
 
@@ -564,12 +645,27 @@ def now(request: Request, project: str | None = None):
     conn = db.get_connection()
     project_id, project_name = _project_filter(conn, project)
     queue = db.now_queue(conn, project_id=project_id)
+    queue["ready_to_land"] = _land_items(conn, project_id)
+    for item in queue["problems"] + queue["review"]:
+        if item.get("session"):
+            item["reply_plan"] = db.continue_plan(item["session"])
     return templates.TemplateResponse(
         request, "now.html",
         {"active_nav": "now", "q": queue, "count": _now_count(queue), "away": _away_digest(conn),
+         "project_chips": _now_project_chips(queue if project_id is None else db.now_queue(conn)),
          "filter_project": project_name, "bulk_count": len(db.bulk_accept_candidates(conn, project_id=project_id)),
          "court": db.court_metrics(conn)},
     )
+
+
+def _now_project_chips(queue: dict) -> list[dict]:
+    """Each project with something waiting on you, busiest first: Now narrowed to it is one click."""
+    counts: dict[str, int] = {}
+    for lane in ("problems", "your_move", "asks"):
+        for item in queue[lane]:
+            if item.get("project_name"):
+                counts[item["project_name"]] = counts.get(item["project_name"], 0) + 1
+    return [{"name": n, "count": c} for n, c in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0].lower()))]
 
 
 @app.post("/seen")
@@ -594,8 +690,10 @@ def api_now(project: str | None = None):
     # now.js only polls from a visible tab: that's watching, so it counts as a visit.
     db.set_ui_state(conn, "last_visit_at", datetime.now(timezone.utc).isoformat())
     db.set_ui_state(conn, "last_visit_seq", str(db.latest_event_seq(conn)))
-    queue = db.now_queue(conn, project_id=_project_filter(conn, project)[0])
-    lanes = ("problems", "your_move", "asks", "in_transit", "review")
+    project_id = _project_filter(conn, project)[0]
+    queue = db.now_queue(conn, project_id=project_id)
+    queue["ready_to_land"] = _land_items(conn, project_id)
+    lanes = ("problems", "your_move", "ready_to_land", "asks", "in_transit", "review")
     return {
         **{lane: [_item_json(i) for i in queue[lane]] for lane in lanes},
         "quiet": queue["quiet"], "your_move_minutes": queue["your_move_minutes"], "count": _now_count(queue),
@@ -646,6 +744,8 @@ def projects_page(request: Request, archived: int = 0, new_project_error: str | 
     _mark_viewed()
     conn = db.get_connection()
     overview = db.project_overview(conn, include_archived=bool(archived))
+    for p in overview:
+        p["to_merge"] = 0 if p["archived"] else sum(1 for b in _landing(conn, p["id"]) if not b["unrelated"])
     live = [p for p in overview if not p["archived"]]
     root = config.get_projects_root()
     return templates.TemplateResponse(request, "all_overview.html", {
@@ -767,6 +867,7 @@ def all_projects_report(request: Request, end: str | None = None):
     projects = conn.execute("SELECT id FROM projects WHERE archived_at IS NULL ORDER BY name COLLATE NOCASE").fetchall()
     reports = [_project_report(conn, row["id"], start, stop) for row in projects]
     return templates.TemplateResponse(request, "report.html", {
+        "week": db.week_overview(conn, start, stop),
         "active_nav": "projects", "reports": reports, "start": start, "last": stop - timedelta(days=1), "end_day": end_day,
         "base": "/projects/report", "status_base": "/projects/status", "title": "All projects", "back": "/projects", **_report_nav(end_day),
         "markdown": "\n\n".join(r["markdown"] for r in reports),
@@ -774,27 +875,11 @@ def all_projects_report(request: Request, end: str | None = None):
 
 
 @app.get("/projects/week")
-def week_page(request: Request, week: str = "this", start: str | None = None, end: str | None = None):
-    """This week, last week, or a custom range (start and end are local dates, inclusive)."""
-    today = datetime.now().astimezone().date()
-    try:
-        if start or end:
-            first = date.fromisoformat(start) if start else date.fromisoformat(end) - timedelta(days=6)
-            last = date.fromisoformat(end) if end else today
-        else:
-            last = today - timedelta(days=7) if week == "last" else today
-            first = last - timedelta(days=6)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="start and end are dates, YYYY-MM-DD") from None
-    if first > last:
-        raise HTTPException(status_code=400, detail="start is after end")
-    local = lambda d: datetime.combine(d, datetime.min.time()).astimezone()  # noqa: E731
-    conn = db.get_connection()
-    overview = db.week_overview(conn, local(first), local(last + timedelta(days=1)))
-    return templates.TemplateResponse(request, "week.html", {
-        "active_nav": "projects", "week": overview, "first": first, "last": last,
-        "mode": "range" if start or end else ("last" if week == "last" else "this"),
-    })
+def week_moved(week: str = "this", end: str | None = None):
+    """This week is part of the weekly report now: the 7 days ending today, last week's end, or `end`."""
+    if not end and week == "last":
+        end = (datetime.now().astimezone().date() - timedelta(days=7)).isoformat()
+    return RedirectResponse("/projects/report" + (f"?end={end}" if end else ""))
 
 
 @app.get("/projects/{project_id}/report")
@@ -886,7 +971,8 @@ def _destinations(conn) -> list[dict]:
 
 @app.post("/projects/items")
 async def all_item_route(project: str = Form(...), title: str = Form(""), detail: str = Form(""),
-                         kind: str = Form(""), owner: str = Form("agent"), labels: str = Form(""), due_on: str = Form("")):
+                         kind: str = Form(""), owner: str = Form("agent"), labels: str = Form(""), due_on: str = Form(""),
+                         run_now: str | None = Form(None)):
     """The project picker's value is "project" or "project:folder". kind is task, bug or
     me; owner is the older form's agent/me."""
     project_part, _, repository = project.partition(":")
@@ -894,41 +980,55 @@ async def all_item_route(project: str = Form(...), title: str = Form(""), detail
         raise HTTPException(status_code=400, detail="Pick a project")
     project = int(project_part)
     kind = kind if kind in ("task", "bug", "me") else ("me" if owner == "me" else "task")
-    response = await _add_work(project, kind, title, repository, detail=detail, labels=labels, due_on=due_on or None)
+    response = await _add_work(project, kind, title, repository, run_now == "1", detail=detail, labels=labels,
+                               due_on=due_on or None)
     if response.headers.get("location", "").startswith(f"/projects/{project}/work"):
         return RedirectResponse(response.headers["location"].replace(f"/projects/{project}/work", "/projects/work", 1),
                                 status_code=303)
     return response
 
 
-def _waiting_decisions(conn, work: dict) -> list[dict]:
-    """Decisions and actions waiting on you, with what a one-click answer needs."""
-    rows = []
-    for i in work["needs_you"]:
-        if i["kind"] not in ("decision", "action"):
-            continue
-        d = db.get_decision_request(conn, i["id"]) or {}
-        rows.append({**i, "recommendation": d.get("recommendation"), "confidence": d.get("confidence")})
-    return rows
-
-
 @app.get("/projects/decisions")
-def all_decisions_page(request: Request):
-    _mark_viewed()
-    conn = db.get_connection()
-    ctx = _all_context(conn, "decisions")
-    return templates.TemplateResponse(request, "all_decisions.html", {
-        **ctx,
-        "open_decisions": _waiting_decisions(conn, ctx["work"]),
-        "log": db.decision_log(conn, None),
-    })
+def all_decisions_moved():
+    return RedirectResponse("/projects/activity#decision-log")
 
 
 @app.get("/projects/agents")
 def all_agents_page(request: Request):
     _mark_viewed()
     conn = db.get_connection()
-    return templates.TemplateResponse(request, "all_agents.html", {**_all_context(conn, "agents"), **_fleet_context(conn)})
+    return templates.TemplateResponse(request, "all_agents.html", {
+        **_all_context(conn, "agents"), "board": _agents_board(conn, None), "stale_minutes": db.STALE_MINUTES,
+        "active_nav": "agents"})
+
+
+AGENT_STAGES = (("needs_you", "Needs you", "Stopped on you"),
+                ("running", "Running", "Mid-turn"),
+                ("finished", "Finished", "Turn done"))
+
+
+def _agents_board(conn, project_id: int | None) -> dict:
+    """Sessions by stage, the tasks queued for an agent, and what ended recently, across
+    projects or for one."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=RECENTLY_ENDED_DAYS)).isoformat()
+    shown = [s for s in _visible_sessions(conn, ended_since=cutoff) if project_id is None or s["project_id"] == project_id]
+    sessions = _enrich_sessions(shown)
+    live = [s for s in sessions if s["status"] != "ended"]
+    ended = [s for s in sessions if s["status"] == "ended"][:RECENTLY_ENDED_LIMIT]
+    checklists = db.list_checklist_items_for_sessions(conn, [s["id"] for s in live + ended])
+    working = db.items_for_sessions(conn, live + ended)
+    for s in live + ended:
+        s["checklist"] = checklists[s["id"]]
+        s["checklist_done"] = sum(1 for i in s["checklist"] if i["status"] == "done")
+        s["working_on"] = working.get(s["claude_session_id"])
+    stages: dict[str, list] = {key: [] for key, _, _ in AGENT_STAGES}
+    for s in live:
+        stages["needs_you" if s["needs_you"] else "running" if s["display_status"] == "running" else "finished"].append(s)
+    stages["needs_you"].sort(key=lambda s: s.get("waiting_since") or s["last_seen_at"])
+    queued = db.project_work(conn, project_id)["ready"]
+    return {"stages": [(key, title, hint, stages[key]) for key, title, hint in AGENT_STAGES],
+            "queued": queued, "ended": ended, "ended_days": RECENTLY_ENDED_DAYS, "show_project": project_id is None,
+            "any": bool(live or ended or queued)}
 
 
 @app.get("/projects/activity")
@@ -940,7 +1040,7 @@ def all_activity_page(request: Request, all: int = 0):
     for event in events:
         by_day.setdefault(_day_label(event["occurred_at"]), []).append(event)
     return templates.TemplateResponse(request, "all_activity.html", {
-        **_all_context(conn, "activity"), "show_all": bool(all),
+        **_all_context(conn, "activity"), "show_all": bool(all), "log": db.decision_log(conn, None),
         "by_day": {day: db.collapse_repeats(day_events) for day, day_events in by_day.items()},
     })
 
@@ -1076,13 +1176,15 @@ def _merged_redirect(back: str, result: dict) -> RedirectResponse:
     if not result["ok"]:
         return _with_param(back, "merge_error", result["error"])
     base, _, anchor = back.partition("#")
-    query = urlencode({"merged": result["branch"], "into": result["into"]})
+    query = urlencode({"merged": result["branch"], "into": result["into"],
+                       **({"cleaned": result["cleaned"]} if result.get("cleaned") else {})})
     return RedirectResponse(f"{base}{'&' if '?' in base else '?'}{query}" + (f"#{anchor}" if anchor else ""),
                             status_code=303)
 
 
 @app.post("/projects/{project_id}/branches/merge")
-def merge_branch_route(project_id: int, repository: int = Form(...), branch: str = Form(...)):
+async def merge_branch_route(project_id: int, repository: int = Form(...), branch: str = Form(...),
+                             clean_up: str | None = Form(None), next: str | None = Form(None)):
     """Merge a branch into the default branch with plain git: no agent involved."""
     conn = db.get_connection()
     _project_row(conn, project_id)
@@ -1090,11 +1192,41 @@ def merge_branch_route(project_id: int, repository: int = Form(...), branch: str
     result = changelog.merge_branch(folder["local_path"], branch)
     item = db.items_by_branch(conn, project_id, [branch]).get(branch)
     _record_merge(conn, project_id, item["id"] if item else None, result)
-    return _merged_redirect(f"/projects/{project_id}#ready-to-merge", result)
+    if result["ok"] and clean_up:
+        result["cleaned"] = await _clean_up_after_merge(conn, folder["local_path"], branch)
+    _landing_cache.pop(project_id, None)
+    return _merged_redirect(_safe_next(next, f"/projects/{project_id}#ready-to-merge"), result)
+
+
+async def _clean_up_after_merge(conn, path: str, branch: str) -> str:
+    """Stop the idle background sessions in the branch's worktree, then remove the worktree
+    and delete the branch. Anything else still running there keeps it all in place."""
+    where = next((w["path"] for w in changelog.worktrees(path) if w["branch"] == branch), None)
+    if where:
+        inside = [s for s in db.list_sessions(conn) if s.get("cwd") and _path_under(s["cwd"], where)]
+        for s in inside:
+            if s["agent_kind"] == "background" and s["agent_id"] and s["display_status"] == "idle":
+                try:
+                    await asyncio.to_thread(_stop_background, s["claude_session_id"], s["agent_id"])
+                except claude_runtime.LaunchError:
+                    pass
+                else:
+                    s["stopped"] = True
+        if any(not s.get("stopped") for s in inside):
+            return f"Kept {branch} and its worktree: a session is still open there."
+    outcome = changelog.clean_up_branch(path, branch)
+    if outcome["error"]:
+        return outcome["error"]
+    return f"Deleted {branch}" + (" and removed its worktree" if outcome["worktree_removed"] else "") + "."
+
+
+def _path_under(path: str, folder: str) -> bool:
+    path, folder = os.path.realpath(path), os.path.realpath(folder)
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
 
 
 @app.post("/decisions/{decision_id}/merge")
-def merge_item_branch(decision_id: int):
+async def merge_item_branch(decision_id: int, clean_up: str | None = Form(None)):
     """Merge the branch a closed item's work is on, the same way as on the project page."""
     conn = db.get_connection()
     item = db.get_decision_request(conn, decision_id)
@@ -1107,6 +1239,9 @@ def merge_item_branch(decision_id: int):
     repository = db.get_repository(conn, merge["repository_id"])
     result = changelog.merge_branch(repository["local_path"], merge["branch"])
     _record_merge(conn, item["project_id"], decision_id, result)
+    if result["ok"] and clean_up:
+        result["cleaned"] = await _clean_up_after_merge(conn, repository["local_path"], merge["branch"])
+    _landing_cache.pop(item["project_id"], None)
     return _merged_redirect(back, result)
 
 
@@ -1166,7 +1301,7 @@ def project_linear_project_route(project_id: int, linear_project: str = Form(...
 
 @app.get("/projects/{project_id}/work")
 def project_work_page(request: Request, project_id: int, sort: str = "", label: str = "", owner: str = "",
-                      status: str = "", due: str = ""):
+                      status: str = "", due: str = "", follow: int | None = None, session: int | None = None):
     _mark_viewed()
     conn = db.get_connection()
     ctx = _filtered_work(conn, project_id, _project_context(conn, project_id, "work", **_work_sort(sort)),
@@ -1175,19 +1310,31 @@ def project_work_page(request: Request, project_id: int, sort: str = "", label: 
     return templates.TemplateResponse(request, "project_work.html", {
         **ctx, "severities": db.BUG_SEVERITIES,
         "outcomes": db.list_outcomes(conn, project_id=project_id),
+        "prefill": _follow_up(conn, project_id, follow, session),
     })
+
+
+def _follow_up(conn, project_id: int, item_id: int | None, session_id: int | None) -> dict | None:
+    """New work pre-filled to follow on from an item or a session of this project."""
+    if item_id:
+        item = db.get_decision_request(conn, item_id)
+        if item and item["project_id"] == project_id:
+            return {"title": f"Follow up on #{item_id}: {item['title']}",
+                    "detail": f"Follows #{item_id} {item['title']} (/decisions/{item_id}).",
+                    "outcome_id": item.get("outcome_id")}
+    if session_id:
+        row = conn.execute("SELECT * FROM sessions WHERE id = ? AND project_id = ?", (session_id, project_id)).fetchone()
+        if row:
+            recap = db.plain_text(row["last_summary"] or "")
+            return {"title": "", "detail": f"Follows the session {db._session_name(dict(row))} (/sessions/{session_id})."
+                                           + (f"\n\nIts recap: {recap[:600]}" if recap else ""),
+                    "outcome_id": row["outcome_id"]}
+    return None
 
 
 @app.get("/projects/{project_id}/decisions")
-def project_decisions_page(request: Request, project_id: int):
-    _mark_viewed()
-    conn = db.get_connection()
-    ctx = _project_context(conn, project_id, "decisions")
-    return templates.TemplateResponse(request, "project_decisions.html", {
-        **ctx,
-        "open_decisions": _waiting_decisions(conn, ctx["work"]),
-        "log": db.decision_log(conn, project_id),
-    })
+def project_decisions_moved(project_id: int):
+    return RedirectResponse(f"/projects/{project_id}/activity#decision-log")
 
 
 @app.get("/projects/{project_id}/agents")
@@ -1195,15 +1342,10 @@ def project_agents_page(request: Request, project_id: int):
     _mark_viewed()
     conn = db.get_connection()
     cutoff = (datetime.now(timezone.utc) - timedelta(days=RECENTLY_ENDED_DAYS)).isoformat()
-    mine = [s for s in _visible_sessions(conn, ended_since=cutoff) if s["project_id"] == project_id]
-    sessions = _enrich_sessions([s for s in mine if s["status"] != "ended"])
-    checklists = db.list_checklist_items_for_sessions(conn, [s["id"] for s in sessions])
-    for s in sessions:
-        s["checklist"] = checklists[s["id"]]
-        s["checklist_done"] = sum(1 for i in s["checklist"] if i["status"] == "done")
+    board = _agents_board(conn, project_id)
     return templates.TemplateResponse(request, "project_agents.html", {
-        **_project_context(conn, project_id, "agents"), "sessions": sessions,
-        "ended": _enrich_sessions([s for s in mine if s["status"] == "ended"])[:RECENTLY_ENDED_LIMIT],
+        **_project_context(conn, project_id, "agents"), "board": board, "active_nav": "agents",
+        "sessions": [s for _, _, _, group in board["stages"] for s in group], "ended": board["ended"],
     })
 
 
@@ -1222,7 +1364,7 @@ def project_activity_page(request: Request, project_id: int, all: int = 0):
     for event in sorted([*events, *commits], key=lambda e: changelog.epoch(e["occurred_at"]), reverse=True):
         by_day.setdefault(_day_label(event["occurred_at"]), []).append(event)
     return templates.TemplateResponse(request, "project_activity.html", {
-        **ctx, "show_all": bool(all),
+        **ctx, "show_all": bool(all), "log": db.decision_log(conn, project_id),
         "by_day": {day: db.collapse_repeats(day_events) for day, day_events in by_day.items()},
     })
 
@@ -1287,7 +1429,15 @@ async def _add_work(project_id: int, kind: str, title: str, repository: str = ""
         error = await _dispatch(conn, item_id)
         if error:
             return _with_launch_error(f"/decisions/{item_id}", error)
-    return RedirectResponse(back, status_code=303)
+    label = f"{'Started' if run_now and kind != 'me' else 'Added'} #{item_id} {title.strip()}"
+    return _with_added(RedirectResponse(back, status_code=303), item_id, label)
+
+
+def _with_added(response: RedirectResponse, item_id: int, label: str) -> RedirectResponse:
+    """A short-lived cookie the next page turns into a toast linking to the new item."""
+    response.set_cookie("apo_added", quote(json.dumps({"href": f"/decisions/{item_id}", "label": label}), safe=""),
+                        max_age=60, path="/", samesite="lax")
+    return response
 
 
 @app.post("/projects/{project_id}/pin")
@@ -1427,17 +1577,18 @@ def lightning_round(request: Request, minutes: float | None = None, keys: str | 
 
 
 @app.get("/accept")
-def bulk_accept_page(request: Request):
+def bulk_accept_page(request: Request, min: int | None = None):
     conn = db.get_connection()
+    threshold = db.bulk_accept_threshold(min if min is not None else db.BULK_ACCEPT_MIN_CONFIDENCE)
     return templates.TemplateResponse(request, "accept.html", {
-        "active_nav": "now", "candidates": db.bulk_accept_candidates(conn),
-        "min_confidence": db.BULK_ACCEPT_MIN_CONFIDENCE,
+        "active_nav": "now", "candidates": db.bulk_accept_candidates(conn, min_confidence=threshold),
+        "min_confidence": threshold, "thresholds": sorted({db.BULK_ACCEPT_MIN_CONFIDENCE, 75, 70, 60, db.BULK_ACCEPT_FLOOR}, reverse=True),
     })
 
 
 @app.post("/accept")
-def bulk_accept_route(ids: list[int] = Form([])):
-    db.bulk_accept(db.get_connection(), ids)
+def bulk_accept_route(ids: list[int] = Form([]), min: str = Form("")):
+    db.bulk_accept(db.get_connection(), ids, min_confidence=db.bulk_accept_threshold(min or db.BULK_ACCEPT_MIN_CONFIDENCE))
     return RedirectResponse("/", status_code=303)
 
 
@@ -1489,14 +1640,38 @@ def _filter_chips(q: str, deep: int, filters: dict) -> list[dict]:
 
 
 @app.post("/bulk")
-def bulk_route(action: str = Form(...), ids: list[int] = Form([]), preset: str = Form(""), owner: str = Form(""),
-               due_on: str = Form(""), next: str | None = Form(None)):
+async def bulk_route(action: str = Form(...), ids: list[int] = Form([]), preset: str = Form(""), owner: str = Form(""),
+                     due_on: str = Form(""), next: str | None = Form(None)):
+    if action == "start":
+        return _with_param(_safe_next(next, "/projects/work"), "bulk", await _start_many(ids))
     try:
         result = db.bulk_apply(db.get_connection(), action, ids, preset=preset or None, owner=owner or None,
                                due_on=due_on or None)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return _with_param(_safe_next(next, "/projects/work"), "bulk", result["summary"])
+
+
+async def _start_many(ids: list[int]) -> str:
+    """Start a background session on each checked task that is ready for an agent."""
+    conn = db.get_connection()
+    started, skipped, failed = 0, 0, []
+    for item_id in ids:
+        task = db.get_decision_request(conn, item_id)
+        if task is None or _start_refusal(conn, task):
+            skipped += 1
+            continue
+        error = await _dispatch(conn, item_id)
+        if error:
+            failed.append(f"#{item_id}")
+        else:
+            started += 1
+    parts = [f"Started {started} agent{'s' if started != 1 else ''}"]
+    if skipped:
+        parts.append(f"{skipped} not ready for an agent")
+    if failed:
+        parts.append(f"couldn't start {', '.join(failed)}")
+    return "; ".join(parts) + "."
 
 
 @app.post("/views")
@@ -1828,8 +2003,8 @@ def api_palette():
     pages = [
         {"label": "Now", "href": "/"}, {"label": "Projects", "href": "/projects"},
         {"label": "Goals", "href": "/projects#goals"}, {"label": "Work", "href": "/projects/work"},
-        {"label": "Agents", "href": "/projects/agents"}, {"label": "Decisions", "href": "/projects/decisions"},
-        {"label": "Activity", "href": "/projects/activity"}, {"label": "This week", "href": "/projects/week"},
+        {"label": "Agents", "href": "/projects/agents"}, {"label": "History", "href": "/projects/activity"},
+        {"label": "Weekly report", "href": "/projects/report"},
         {"label": "Settings", "href": "/settings"}, {"label": "Search", "href": "/search"},
         {"label": "Guide", "href": "/guide"},
     ]
@@ -1850,7 +2025,7 @@ def api_palette():
         })
     sessions = [
         {"title": db._session_name(s), "project": s["project_name"], "status": _STATUS_LABELS.get(s["display_status"], ""),
-         "href": f"/projects/agents#session-card-{s['id']}"}
+         "href": f"/sessions/{s['id']}", "ids": " ".join(filter(None, (s["claude_session_id"], s.get("agent_id"))))}
         for s in _visible_sessions(conn)
     ]
     views = [{"id": v["id"], "name": v["name"], "href": v["href"]} for v in db.list_saved_views(conn)]
@@ -1925,7 +2100,7 @@ async def stop_session(session_id: int, next: str | None = Form(None)):
         raise HTTPException(status_code=409, detail="Only a background session can be stopped from here — this one runs in a terminal.")
     back = _safe_next(next, "/projects/agents")
     try:
-        await asyncio.to_thread(claude_runtime.stop_background, row["agent_id"])
+        await asyncio.to_thread(_stop_background, row["claude_session_id"], row["agent_id"])
     except claude_runtime.LaunchError as exc:
         return _with_launch_error(back, str(exc))
     db.record_event(conn, verb="session.stopped", actor="human", source="dashboard", project_id=row["project_id"],
@@ -1989,45 +2164,6 @@ def _safe_next(target: str | None, default: str) -> str:
     return target if target and target.startswith("/") and not target.startswith("//") else default
 
 
-def _fleet_context(conn) -> dict:
-    """Every session, grouped by project, for the Agents tab."""
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=RECENTLY_ENDED_DAYS)).isoformat()
-    all_sessions = _enrich_sessions(_visible_sessions(conn, ended_since=cutoff))
-    sessions = [s for s in all_sessions if s["status"] != "ended"]
-    recently_ended = [s for s in all_sessions if s["status"] == "ended"][:RECENTLY_ENDED_LIMIT]
-    checklists = db.list_checklist_items_for_sessions(conn, [s["id"] for s in sessions + recently_ended])
-    for s in sessions + recently_ended:
-        items = checklists[s["id"]]
-        s["checklist"] = items
-        s["checklist_done"] = sum(1 for i in items if i["status"] == "done")
-
-    sessions_by_project: dict[str, list] = {}
-    unregistered_sessions: list = []
-    for s in sorted(sessions, key=lambda s: (s["project_name"] or "", s["last_seen_at"]), reverse=True):
-        if s["project_name"]:
-            sessions_by_project.setdefault(s["project_name"], []).append(s)
-        else:
-            unregistered_sessions.append(s)
-    # Restore ascending project-name order (the reverse sort above was only to get
-    # last_seen_at descending within each group) and put sessions waiting on the
-    # human first within each project, mirroring INDEX.md's actionable-rows-first
-    # convention.
-    sessions_by_project = {
-        name: sorted(group, key=lambda s: 0 if s["needs_you"] else 1)
-        for name, group in sorted(sessions_by_project.items(), key=lambda kv: kv[0].lower())
-    }
-
-    return {
-        "open_counts": _waiting_by_project(conn),
-        "project_ids": {r["name"]: r["id"] for r in conn.execute("SELECT id, name FROM projects")},
-        "sessions_by_project": sessions_by_project,
-        "unregistered_sessions": unregistered_sessions,
-        "recently_ended": recently_ended,
-        "recently_ended_days": RECENTLY_ENDED_DAYS,
-        "stale_minutes": db.STALE_MINUTES,
-    }
-
-
 @app.get("/sessions")
 def sessions_moved():
     return RedirectResponse("/projects/agents")
@@ -2089,9 +2225,11 @@ def session_page(request: Request, session_id: int):
     session = _session(conn, session_id)
     session["checklist"] = db.list_checklist_items_for_sessions(conn, [session_id])[session_id]
     session["checklist_done"] = sum(1 for i in session["checklist"] if i["status"] == "done")
+    session["terminal_command"] = _profiled(session["terminal_command"], session["claude_session_id"])
     return templates.TemplateResponse(request, "session.html", {
-        "active_nav": "projects", "s": session, "conversation": _conversation(session),
-        "plan": db.continue_plan(session),
+        "active_nav": "agents", "s": session, "conversation": _conversation(session),
+        "plan": db.continue_plan(session), "links": db.session_connections(conn, session),
+        "branch": _session_branch(conn, session),
     })
 
 
@@ -2181,7 +2319,7 @@ async def continue_session_route(session_id: int, message: str = Form(""), how: 
     try:
         if session["status"] != "ended" and session["agent_id"]:
             # A second process on the same conversation would interleave the two.
-            await asyncio.to_thread(claude_runtime.stop_background, session["agent_id"])
+            await asyncio.to_thread(_stop_background, session["claude_session_id"], session["agent_id"])
         agent_id = await asyncio.to_thread(_start_background, cwd, message or db.RESUME_PROMPT,
                                            session["claude_session_id"])
     except claude_runtime.LaunchError as exc:
@@ -2341,13 +2479,15 @@ def test_integration(request: Request, provider: str):
 
 @app.get("/decisions")
 def decisions_moved(project: str | None = None):
-    return _moved_to_tab("decisions", project)
+    return _moved_to_tab("activity", project, "#decision-log")
 
 
 @app.get("/decisions/{decision_id}")
 def decision_detail(request: Request, decision_id: int, unverified: str | None = None, launch_error: str | None = None,
                     note_error: str | None = None, merged: str = "", into: str = "", merge_error: str = ""):
     conn = db.get_connection()
+    from_now = request.query_params.get("from") == "now"
+    next_item = db.now_next_item(conn, decision_id) if from_now else None
     decision = db.get_decision_request(conn, decision_id)
     if not decision:
         raise HTTPException(status_code=404, detail="Decision not found")
@@ -2359,12 +2499,18 @@ def decision_detail(request: Request, decision_id: int, unverified: str | None =
     attachments = db.list_attachments(conn, decision_id)
     folders = db.project_repositories(conn, decision["project_id"])
     decision["work_location"] = db.current_work_location(conn, decision)
+    links = db.item_connections(conn, decision)
+    linked = _linked_sessions(conn, [links["filed_by"], *links["workers"]])
     return templates.TemplateResponse(
         request,
         "decision.html",
         {
             "active_nav": "decisions",
             "decision": decision,
+            "from_now": from_now, "next_item": next_item,
+            "after_answer": (f"/decisions/{next_item['id']}?from=now" if next_item else "/") if from_now else None,
+            "connections": {"goal": links["goal"], "filed_by": linked.get(links["filed_by"]),
+                            "workers": [linked[w] for w in links["workers"] if w in linked]},
             "merge": db.item_merge(conn, decision),
             "merged": merged, "merged_into": into, "merge_error": merge_error,
             "project_name": db.get_project_name(conn, decision["project_id"]),
@@ -2398,10 +2544,7 @@ def _watch_href(conn, decision: dict) -> str | None:
     if not decision.get("dispatched_at"):
         return None
     session = db.dispatched_session(conn, decision)
-    if session and session["status"] == "ended":
-        return f"/sessions/{session['id']}"
-    agents = f"/projects/{decision['project_id']}/agents"
-    return f"{agents}#session-card-{session['id']}" if session else agents
+    return f"/sessions/{session['id']}" if session else f"/projects/{decision['project_id']}/agents"
 
 
 def _rule_draft(decision: dict) -> str | None:
@@ -2416,19 +2559,25 @@ def _rule_draft(decision: dict) -> str | None:
 
 
 @app.post("/decisions/{decision_id}/start")
-async def start_task(decision_id: int):
-    """Hand a READY task to a new background session in its folder."""
+async def start_task(decision_id: int, next: str | None = Form(None)):
+    """Hand a READY task to a new background session in its folder. From a list (next),
+    a failure comes back there as the page's error."""
     conn = db.get_connection()
     task = db.get_decision_request(conn, decision_id)
     if task is None:
         raise HTTPException(status_code=404, detail="Decision not found")
-    back = f"/decisions/{decision_id}"
+    back = _safe_next(next, f"/decisions/{decision_id}")
+    fail = (lambda e: _with_param(back, "error", f"#{decision_id}: {e}")) if next else (lambda e: _with_launch_error(back, e))
+    error = _start_refusal(conn, task) or await _dispatch(conn, decision_id)
+    return fail(error) if error else RedirectResponse(back, status_code=303)
+
+
+def _start_refusal(conn, task: dict) -> str | None:
     if task["kind"] != "task" or task["status"] != "open":
-        return _with_launch_error(back, "Only a task that's ready for an agent can be started.")
+        return "Only a task that's ready for an agent can be started."
     if db.dispatch_in_flight(conn, task):
-        return _with_launch_error(back, f"Already started in the background (claude attach {task['dispatch_agent_id']}).")
-    error = await _dispatch(conn, decision_id)
-    return _with_launch_error(back, error) if error else RedirectResponse(back, status_code=303)
+        return f"Already started in the background (claude attach {task['dispatch_agent_id']})."
+    return None
 
 
 @app.post("/decisions/{decision_id}/repository")

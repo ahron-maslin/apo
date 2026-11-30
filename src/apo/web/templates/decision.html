@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, ref, decision_status_badge, kind_badge, linear_badge, folder_select, due_badge %}
+{% from "_macros.html" import icon, ref, decision_status_badge, kind_badge, linear_badge, folder_select, due_badge, session_link %}
 {% block title %}{{ decision.title }} — apo{% endblock %}
 {% block body_class %}page-decision{% endblock %}
 
@@ -8,15 +8,24 @@
 {% set is_task = decision.kind == 'task' %}
 {% set is_wait = decision.kind == 'wait' %}
 <main id="main-content" class="page">
+  {% if after_answer %}{% set composer_next = after_answer %}{% endif %}
   <nav class="breadcrumb" aria-label="Breadcrumb">
-    {% set list_tab = "decisions" if decision.kind == "decision" else "work" %}
-    <a href="/projects/{{ list_tab }}">{{ list_tab | capitalize }}</a>
-    {{ icon("chevron-right") }}
-    {% if project_name %}
-      <a class="back-link" href="/projects/{{ decision.project_id }}/{{ list_tab }}">{{ project_name }}</a>
+    {% if from_now %}
+      <a href="/">Now</a>
       {{ icon("chevron-right") }}
+    {% else %}
+      {% set list_tab = "decisions" if decision.kind == "decision" else "work" %}
+      <a href="/projects/{{ list_tab }}">{{ list_tab | capitalize }}</a>
+      {{ icon("chevron-right") }}
+      {% if project_name %}
+        <a class="back-link" href="/projects/{{ decision.project_id }}/{{ list_tab }}">{{ project_name }}</a>
+        {{ icon("chevron-right") }}
+      {% endif %}
     {% endif %}
     <span aria-current="page">{{ ref(decision.id) }}</span>
+    {% if next_item %}
+      <a class="breadcrumb-next" href="/decisions/{{ next_item.id }}?from=now" data-next-item title="Next on Now: {{ next_item.title }}">Next: {{ ref(next_item.id) }}{{ next_item.title | truncate(40) }} {{ icon("arrow-right") }}</a>
+    {% endif %}
   </nav>
 
   <div class="detail-layout">
@@ -246,6 +255,23 @@
     </article>
 
     <aside class="detail-aside" aria-label="Decision details">
+      {% set c = connections %}
+      <section class="surface aside-panel connections" id="connections">
+        <h2>Connections</h2>
+        <dl class="meta-list connections-list">
+          {% if c.goal %}<dt>Goal</dt><dd><a href="/outcomes/{{ c.goal.id }}">{{ c.goal.title }}</a></dd>{% endif %}
+          {% if c.filed_by %}<dt>Asked by</dt><dd>{{ session_link(c.filed_by) }}</dd>{% endif %}
+          {% if c.workers %}<dt>{{ "Agents" if c.workers | length > 1 else "Agent" }}</dt>
+            <dd>{% for w in c.workers %}{{ session_link(w) }}{% endfor %}</dd>{% endif %}
+          {% if merge %}<dt>Branch</dt><dd><a href="#work-heading"><code>{{ merge.branch }}</code></a>
+            <span class="muted">{% if merge.merged %}merged into {{ merge.default_branch }}{% elif merge.unrelated %}no history in common with {{ merge.default_branch }}{% else %}{{ merge.ahead }} commit{{ "s" if merge.ahead != 1 }} not in {{ merge.default_branch }}{% endif %}</span></dd>{% endif %}
+          {% if dependencies.blockers %}<dt>Waits on</dt>
+            <dd>{% for b in dependencies.blockers %}<a href="/decisions/{{ b.id }}">{{ ref(b.id) }}{{ b.title }}</a>{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}
+          {% if dependencies.dependents %}<dt>Blocks</dt>
+            <dd>{% for b in dependencies.dependents %}<a href="/decisions/{{ b.id }}">{{ ref(b.id) }}{{ b.title }}</a>{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}
+        </dl>
+        <a class="section-link" href="/projects/{{ decision.project_id }}/work?follow={{ decision.id }}#new-work">{{ icon("plus") }}New follow-up</a>
+      </section>
       <section class="surface aside-panel">
         <h2>Progress</h2>
         {% set answered = decision.answer_text %}

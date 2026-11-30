@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon %}
+{% from "_macros.html" import icon, ref %}
 {% block title %}{{ s.title or s.claude_session_id[:8] }} — apo{% endblock %}
 {% block body_class %}page-session{% endblock %}
 
@@ -52,6 +52,55 @@
     </div>
   </header>
 
+  {% set has_links = links.working or links.asked or links.goals or branch or s.project_id %}
+  {% if has_links %}
+  <section class="section" id="connections" aria-label="What this session is linked to">
+    <dl class="surface meta-list connections-list">
+      {% for key, label in (("working", "Working on"), ("asked", "Asked you")) %}{% if links[key] %}
+        {% set live = links[key] | rejectattr("status", "in", ["resolved", "cancelled"]) | list %}
+        {% set closed = links[key] | selectattr("status", "in", ["resolved", "cancelled"]) | list %}
+        <dt>{{ label }}</dt>
+        <dd>{% for i in live %}<a href="/decisions/{{ i.id }}">{{ ref(i.id) }}{{ i.title }}</a>{% if key == "asked" and i.status == "open" %} <span class="muted">waiting on you</span>{% endif %}<br>{% endfor %}
+          {%- if closed %}<span class="muted connections-closed">Closed:{% for i in closed %} <a href="/decisions/{{ i.id }}" title="{{ i.title }}">#{{ i.id }}</a>{% endfor %}</span>{% endif %}</dd>
+      {% endif %}{% endfor %}
+      {% if links.goals %}<dt>Goal</dt>
+        <dd>{% for g in links.goals %}<a href="/outcomes/{{ g.id }}">{{ g.title }}</a>{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}
+      {% if branch %}<dt>Branch</dt>
+        <dd><code>{{ branch.branch }}</code>
+          <span class="muted">{% if branch.merged %}merged into {{ branch.default_branch }}{% elif branch.unrelated %}no history in common with {{ branch.default_branch }}{% else %}{{ branch.ahead }} commit{{ "s" if branch.ahead != 1 }} not in {{ branch.default_branch }}{% endif %}</span>
+          {% if not branch.merged and not branch.unrelated and branch.ahead and not branch.blocked %}
+            <form method="post" action="/projects/{{ s.project_id }}/branches/merge" class="inline-form"
+                  data-confirm="Merge {{ branch.branch }} into {{ branch.default_branch }}?">
+              <input type="hidden" name="repository" value="{{ branch.repository_id }}"><input type="hidden" name="branch" value="{{ branch.branch }}">
+              <button type="submit" class="btn btn--secondary btn--xs">Merge</button>
+            </form>
+          {% endif %}</dd>{% endif %}
+      {% if s.project_id %}<dt>Next</dt><dd><a href="/projects/{{ s.project_id }}/work?session={{ s.id }}#new-work">{{ icon("plus") }}Follow up with new work</a></dd>{% endif %}
+    </dl>
+  </section>
+  {% endif %}
+
+  <section class="section" id="continue" aria-labelledby="continue-heading">
+    <div class="section-head"><h2 class="section-title" id="continue-heading">Continue</h2></div>
+    {% if plan.allowed %}
+      {% set options = [("resume", "Continue this session", "Resumes it with your message. It keeps everything it knows, and re-reads all of it."),
+                        ("fresh", "Continue in a fresh session", "A new session from a short handoff: your message, what this one was asked, its recap and where its transcript is. Tracked on the Work tab.")] %}
+      {% if plan.recommend == "fresh" %}{% set options = options | reverse | list %}{% endif %}
+      <form method="post" action="/sessions/{{ s.id }}/continue" class="surface form-stack continue-form">
+        <label class="field-label" for="continue-message">What should it do next?</label>
+        <textarea id="continue-message" class="textarea" name="message" rows="2" data-submit-shortcut
+                  placeholder="Leave it empty to continue this session from where it left off."></textarea>
+        <p class="field-hint"><strong>Recommended: {{ options[0][1] | lower }}.</strong> {{ plan.reason }}</p>
+        <div class="continue-buttons">
+          {% for how, label, hint in options %}
+            <button type="submit" class="btn {{ 'btn--primary' if loop.first else 'btn--secondary' }} btn--sm" name="how" value="{{ how }}" title="{{ hint }}">{{ label }}</button>
+          {% endfor %}
+        </div>
+      </form>
+    {% else %}
+      <p class="hint">{{ plan.why_not }}</p>
+    {% endif %}
+  </section>
   <div data-live-region="session">
   {% if s.prompt %}
     <section class="section" aria-labelledby="prompt-heading">
@@ -110,27 +159,6 @@
   </section>
   </div>
 
-  <section class="section" id="continue" aria-labelledby="continue-heading">
-    <div class="section-head"><h2 class="section-title" id="continue-heading">Continue</h2></div>
-    {% if plan.allowed %}
-      {% set options = [("resume", "Continue this session", "Resumes it with your message. It keeps everything it knows, and re-reads all of it."),
-                        ("fresh", "Continue in a fresh session", "A new session from a short handoff: your message, what this one was asked, its recap and where its transcript is. Tracked on the Work tab.")] %}
-      {% if plan.recommend == "fresh" %}{% set options = options | reverse | list %}{% endif %}
-      <form method="post" action="/sessions/{{ s.id }}/continue" class="surface form-stack continue-form">
-        <label class="field-label" for="continue-message">What should it do next?</label>
-        <textarea id="continue-message" class="textarea" name="message" rows="3" data-submit-shortcut
-                  placeholder="Leave it empty to continue this session from where it left off."></textarea>
-        <p class="field-hint"><strong>Recommended: {{ options[0][1] | lower }}.</strong> {{ plan.reason }}</p>
-        <div class="continue-buttons">
-          {% for how, label, hint in options %}
-            <button type="submit" class="btn {{ 'btn--primary' if loop.first else 'btn--secondary' }} btn--sm" name="how" value="{{ how }}" title="{{ hint }}">{{ label }}</button>
-          {% endfor %}
-        </div>
-      </form>
-    {% else %}
-      <p class="hint">{{ plan.why_not }}</p>
-    {% endif %}
-  </section>
 </main>
 {% endblock %}
 

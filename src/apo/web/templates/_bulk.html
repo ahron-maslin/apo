@@ -33,6 +33,7 @@
       <input class="input" type="date" name="due_on" aria-label="Due date">
       <button type="submit" class="btn btn--secondary btn--sm" name="action" value="due">Set due</button>
     </span>
+    <button type="submit" class="btn btn--secondary btn--sm" name="action" value="start" title="A background session on each checked task that's ready for an agent">{{ icon("zap") }}Start agents</button>
     <button type="submit" class="btn btn--secondary btn--sm" name="action" value="done">{{ icon("check") }}Mark done</button>
     <button type="submit" class="btn btn--secondary btn--sm" name="action" value="cancel" data-confirm="Cancel every checked item? Each can still be undone from its own page right after.">Cancel</button>
     <button type="button" class="btn btn--ghost btn--sm bulk-clear" data-bulk-clear aria-label="Clear the selection">{{ icon("x") }}</button>

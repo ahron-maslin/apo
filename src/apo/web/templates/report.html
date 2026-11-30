@@ -20,6 +20,7 @@
       <button type="button" class="btn btn--secondary btn--sm" onclick="window.print()">Print</button>
     </div>
   </header>
+  {% if week %}{% include "_week_overview.html" %}{% endif %}
 
   {% for r in reports %}
     <section class="surface report-project" aria-labelledby="report-{{ r.project.id }}">

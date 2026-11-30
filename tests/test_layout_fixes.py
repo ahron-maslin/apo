@@ -1,6 +1,7 @@
 """Layout that was broken rather than a matter of taste: badges that sat on the next
 card, and a folder path printed in full where everywhere else shortens it to ~."""
 from datetime import date, timedelta
+import re
 from pathlib import Path
 
 import pytest
@@ -31,13 +32,14 @@ def _section_head(html, heading_id):
     return html[html.rindex('<div class="section-head">', 0, start):html.index("</div>", start)]
 
 
-def test_the_overdue_and_stuck_counts_head_the_needs_you_list_on_the_overview(client, acme):
+def test_the_overdue_and_stuck_counts_sit_with_what_waits_on_you_on_the_overview(client, acme):
     db.add_work(db.get_connection(), acme["id"], "me", "Renew the domain",
                 due_on=(date.today() - timedelta(days=1)).isoformat())
 
     html = client.get(f"/projects/{acme['id']}").text
 
-    assert "1 overdue" in _section_head(html, "needs-heading")
+    queue = re.search(r'<div data-live-region="queue">.*?</div>\s*\n', html, re.S).group(0)
+    assert "1 overdue" in queue
     assert html.count('class="due-summary"') == 1
 
 

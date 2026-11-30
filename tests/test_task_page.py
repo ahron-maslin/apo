@@ -167,7 +167,7 @@ def test_a_started_task_links_to_its_sessions_card_once_it_is_running(client, pr
                                        "cwd": dash["local_path"], "status": "busy"}])
     session = db.get_session(conn, "bg-1")
 
-    assert _watch_href(client.get(f"/decisions/{task_id}").text) == f"/projects/{p['id']}/agents#session-card-{session['id']}"
+    assert _watch_href(client.get(f"/decisions/{task_id}").text) == f"/sessions/{session['id']}"
 
 
 def test_a_started_task_whose_session_ended_links_to_that_session(client, project, launches):

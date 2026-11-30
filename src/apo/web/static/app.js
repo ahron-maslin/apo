@@ -69,6 +69,24 @@
 
   // Done, Cancel, Snooze and answers leave a short-lived cookie naming the item; show an
   // Undo toast for it once, wherever the redirect landed.
+  // New work leaves a cookie naming the item it made: a toast with a link to it.
+  function consumeAdded() {
+    var match = document.cookie.match(/(?:^|; )apo_added=([^;]*)/);
+    if (!match) return;
+    document.cookie = "apo_added=; Max-Age=0; path=/";
+    var info;
+    try { info = JSON.parse(decodeURIComponent(match[1])); } catch (e) { return; }
+    toast(info.label + ".", "success", 8000);
+    var stack = document.getElementById("app-toast-stack");
+    var el = stack && stack.lastElementChild;
+    if (!el || !/^\/decisions\/\d+$/.test(info.href)) return;
+    var link = document.createElement("a");
+    link.className = "btn btn--secondary btn--sm toast-undo";
+    link.href = info.href;
+    link.textContent = "Open";
+    el.insertBefore(link, el.querySelector(".toast-close"));
+  }
+
   function consumeUndo() {
     var match = document.cookie.match(/(?:^|; )apo_undo=([^;]*)/);
     if (!match) return;
@@ -415,7 +433,7 @@
   // ? opens the shortcut list; g then a letter goes to a page.
   var pendingGo = 0;
   var GO = { n: "/", p: "/projects", o: "/projects#goals", w: "/projects/work", s: "/projects/agents",
-             d: "/projects/decisions", a: "/projects/activity",
+             a: "/projects/activity",
              f: "/search", h: "/guide", ",": "/settings" };
   document.addEventListener("keydown", function (event) {
     if (event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(document.activeElement)) return;
@@ -542,6 +560,8 @@
       current.querySelector("[data-key-pin]").click();
     } else if (event.key === "e" && current && current.querySelector("[data-key-done]")) {
       current.querySelector("[data-key-done]").click();
+    } else if (event.key === "x" && current && current.querySelector("input.bulk-check")) {
+      current.querySelector("input.bulk-check").click();
     } else return;
     event.preventDefault();
   });
@@ -560,6 +580,11 @@
       if (box) { event.preventDefault(); box.focus(); }
       return;
     } else if (event.key === "c") pick = ".copy-command [data-copy]";
+    else if (event.key === "n") {
+      var next = document.querySelector("[data-next-item]");
+      if (next) { event.preventDefault(); next.click(); }
+      return;
+    }
     var button = pick && scope.querySelector(pick);
     if (!button) return;
     event.preventDefault();
@@ -1153,6 +1178,7 @@
     initThemeToggle();
     autoEnhance(document);
     consumeUndo();
+    consumeAdded();
     openHashTarget();
   });
 

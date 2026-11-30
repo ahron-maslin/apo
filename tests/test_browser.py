@@ -227,9 +227,9 @@ def test_new_work_shows_the_fields_for_the_kind_you_pick(server, tmp_path):
         me = await js(state)
         return before, bug, me
 
-    # Start a session sits under More, which picking A bug opens; Me never starts one.
+    # Start now sits beside Add for an agent or a bug; Me never starts one. A bug's fields show once picked.
     assert _in_browser(f"{server}/projects/{project['id']}/work", "#work-title", act) == (
-        [False, False], [True, True], [False, False])
+        [False, True], [True, True], [False, False])
 
 
 def test_new_work_taller_than_the_window_scrolls_on_its_own(server, tmp_path):
@@ -609,6 +609,7 @@ def test_keyboard_focus_rings_filled_and_outlined_buttons(server, tmp_path):
                                options=[{"label": "Postgres"}, {"label": "SQLite"}])
 
     async def act(js):
+        await js("document.querySelectorAll('details.work-needs-you-rows').forEach(d => { d.open = true; })")
         return await js(FOCUSED_SHADOWS)
 
     for selector, (visible, shadow) in _in_browser(f"{server}/projects/{project['id']}/work", ".work-row-end", act).items():
@@ -702,3 +703,65 @@ def test_the_priority_and_autonomy_hints_follow_the_choice(server, tmp_path):
 
     assert priority.startswith("Ranks first in Now")
     assert autonomy.startswith("Agents read and plan")
+
+
+def test_y_on_now_accepts_the_selected_rows_recommendation(server, tmp_path):
+    conn = db.get_connection()
+    decision_id = db.create_decision_request(conn, project_id=_project(conn, tmp_path)["id"], title="Queue",
+                                             question="Which queue?", recommendation="Use SQLite", confidence=80)
+
+    async def act(js):
+        for key in ("j", "y"):
+            await js(f"document.dispatchEvent(new KeyboardEvent('keydown', {{key: '{key}', bubbles: true}}))")
+        await asyncio.sleep(2)
+        return await js("location.pathname")
+
+    _in_browser(f"{server}/", "[data-now-row]", act)
+
+    answer = db.get_decision_request(db.get_connection(), decision_id)["answer_text"] or ""
+    assert "Use SQLite" in answer
+
+
+def test_accept_shows_the_whole_suggestion_on_now(server, tmp_path):
+    conn = db.get_connection()
+    db.create_decision_request(conn, project_id=_project(conn, tmp_path)["id"], title="Queue", question="Which?",
+                               recommendation="Use SQLite with WAL mode and a single writer process for the job queue",
+                               confidence=80)
+
+    async def act(js):
+        return await js("(() => { const t = document.querySelector('.now-accept-text'); return t.scrollWidth <= t.clientWidth + 1; })()")
+
+    assert _in_browser(f"{server}/", ".now-accept-text", act, window_size=(1280, 900)) is True
+
+
+def test_a_long_suggestion_leaves_the_title_room_on_work(server, tmp_path):
+    conn = db.get_connection()
+    project = _project(conn, tmp_path)
+    db.create_decision_request(conn, project_id=project["id"], title="Do we add safety limits to the prod database?",
+                               question="Which?", confidence=80,
+                               recommendation="Yes to all four limits; keep logical replication until someone "
+                                              "confirms it is unused, then drop it and the slot it holds.")
+
+    async def act(js):
+        await js("document.querySelectorAll('details.work-needs-you-rows').forEach(d => d.open = true)")
+        return await js("(() => { const row = document.querySelector('.work-needs-you-rows .history-item');"
+                        " const title = row.querySelector(':scope > div:not(.work-row-end)');"
+                        " return title.getBoundingClientRect().width / row.getBoundingClientRect().width; })()")
+
+    share = _in_browser(f"{server}/projects/{project['id']}/work", ".work-needs-you-rows", act, window_size=(1280, 900))
+
+    assert share > 0.3
+
+
+def test_x_ticks_the_selected_row_on_work(server, tmp_path):
+    conn = db.get_connection()
+    project = _project(conn, tmp_path)
+    task = db.create_task(conn, project_id=project["id"], title="Write the migration")
+
+    async def act(js):
+        for key in ("j", "x"):
+            await js(f"document.dispatchEvent(new KeyboardEvent('keydown', {{key: '{key}', bubbles: true}}))")
+        await asyncio.sleep(0.3)
+        return await js(f"document.querySelector('input.bulk-check[value=\"{task}\"]').checked")
+
+    assert _in_browser(f"{server}/projects/{project['id']}/work", "[data-keyitem]", act) is True

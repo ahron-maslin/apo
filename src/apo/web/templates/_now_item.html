@@ -13,11 +13,13 @@
       <div class="now-head-main">
       {% if item.project_name %}<span class="badge badge--square tone-neutral now-project">{{ item.project_name }}</span>{% endif %}
       {% if item.decision %}
-        <a class="now-title" href="/decisions/{{ item.decision.id }}">{{ ref(item.decision.id) }}{{ item.title }}</a>
+        <a class="now-title" href="/decisions/{{ item.decision.id }}?from=now">{{ ref(item.decision.id) }}{{ item.title }}</a>
       {% elif item.session %}
-        <a class="now-title" href="/projects/agents#session-card-{{ item.session.id }}">{{ item.title }}</a>
+        <a class="now-title" href="/sessions/{{ item.session.id }}">{{ item.title }}</a>
       {% elif item.outcome %}
         <a class="now-title" href="/outcomes/{{ item.outcome.id }}">{{ item.title }}</a>
+      {% elif item.href %}
+        <a class="now-title" href="{{ item.href }}">{{ item.title }}</a>
       {% else %}
         <span class="now-title">{{ item.title }}</span>
       {% endif %}
@@ -116,11 +118,25 @@
         <input type="hidden" name="next" value="{{ item_next }}">
         <button type="submit" class="btn btn--secondary btn--sm" data-now-primary>{{ icon("check") }}It arrived</button>
       </form>
+    {% elif item.kind == "land" %}
+      {% if item.blocked %}<p class="hint">{{ item.blocked }}</p>{% else %}
+      <form method="post" action="/projects/{{ item.project_id }}/branches/merge" class="inline-form now-actions"
+            data-confirm="Merge {{ item.branch }} into {{ item.default_branch }}?">
+        <input type="hidden" name="next" value="{{ item_next }}">
+        <input type="hidden" name="repository" value="{{ item.repository_id }}"><input type="hidden" name="branch" value="{{ item.branch }}">
+        <button type="submit" class="btn btn--primary btn--sm" data-now-primary>Merge</button>
+        <label class="inline-check"><input type="checkbox" name="clean_up" value="1" checked> then delete the branch and its worktree</label>
+      </form>
+      {% endif %}
     {% elif item.kind == "review" %}
       <form method="post" action="/sessions/{{ item.session.id }}/reviewed" class="inline-form now-actions">
         <input type="hidden" name="next" value="{{ item_next }}">
         <button type="submit" class="btn btn--secondary btn--sm" data-now-primary>{{ icon("check") }}Reviewed</button>
+        {% if item.session.project_id %}<a class="btn btn--ghost btn--sm" href="/projects/{{ item.session.project_id }}/work?session={{ item.session.id }}#new-work">{{ icon("plus") }}Follow up</a>{% endif %}
       </form>
+      {% if item.reply_plan and item.reply_plan.allowed %}
+        {% with reply_session = item.session, reply_plan = item.reply_plan, reply_next = item_next %}{% include "_reply_form.html" %}{% endwith %}
+      {% endif %}
     {% elif item.kind in ("permission", "input") %}
       <p class="hint">It's waiting in its terminal{% if item.session.cwd %} ({{ item.session.cwd }}){% endif %}.</p>
     {% elif item.kind == "sync" %}
@@ -144,6 +160,12 @@
     {% endif %}
     {% if item.resume_command %}
       <div class="now-actions">
+        {% if item.session and item.reply_plan and item.reply_plan.allowed %}
+          <form method="post" action="/sessions/{{ item.session.id }}/continue" class="inline-form">
+            <input type="hidden" name="next" value="{{ item_next }}"><input type="hidden" name="how" value="resume">
+            <button type="submit" class="btn btn--primary btn--sm" data-now-primary>{{ icon("zap") }}Resume</button>
+          </form>
+        {% endif %}
         <button type="button" class="btn btn--secondary btn--sm" data-copy="{{ item.resume_command }}" title="{{ item.resume_command }}">{{ icon("terminal") }}Copy resume command</button>
       </div>
     {% endif %}

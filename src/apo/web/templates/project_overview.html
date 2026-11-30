@@ -33,37 +33,13 @@
       {% endif %}
     </section>
 
-    <section class="section" aria-labelledby="needs-heading">
-      <div class="section-head">
-        <h2 class="section-title" id="needs-heading">Needs you</h2>
-        {{ due_buckets(work, "/projects/" ~ p.id ~ "/work") }}
-        <a class="section-link" href="/?project={{ p.name | urlencode }}" data-hotkey="o">Open in Now <kbd aria-hidden="true">o</kbd></a>
-      </div>
-      <div data-live-region="queue">
-      {% if items %}
-        <ul class="history-list surface project-queue">
-          {% for lane, item in items[:5] %}
-            <li class="history-item">
-              <span class="badge tone-{{ {'problems': 'danger', 'your_move': 'warning', 'review': 'violet', 'in_transit': 'info'}.get(lane, 'neutral') }}">{{ lane_labels[lane] }}</span>
-              <div>
-                {% if item.decision %}<a href="/decisions/{{ item.decision.id }}">{{ ref(item.decision.id) }}{{ item.title }}</a>
-                {% elif item.outcome %}<a href="/outcomes/{{ item.outcome.id }}">{{ item.title }}</a>
-                {% else %}<a href="/projects/{{ p.id }}/agents">{{ item.title }}</a>{% endif %}
-                <div class="now-reason">{{ item.reason }}</div>
-              </div>
-              <div class="work-row-end">
-                {% if item.since %}<span class="muted">{{ item.since | ago }}</span>{% endif %}
-                {% if item.decision and item.decision.status in ("open", "in_progress") %}{{ close_menu(item.decision.id, "/projects/" ~ p.id) }}{% endif %}
-              </div>
-            </li>
-          {% endfor %}
-        </ul>
-        {% if items | length > 5 %}<p class="hint"><a href="/projects/{{ p.id }}/work">All {{ items | length }} on the Work tab</a></p>{% endif %}
-      {% else %}
-        <p class="hint">Nothing here is waiting on you.</p>
-      {% endif %}
-      </div>
-    </section>
+    {% set waiting = namespace(n=0) %}
+    {% for lane, item in items %}{% if lane in ("problems", "your_move", "asks") %}{% set waiting.n = waiting.n + 1 %}{% endif %}{% endfor %}
+    <div data-live-region="queue">
+      <p class="work-needs-you">{{ icon("zap") }}<span>{% if waiting.n %}<strong>{{ waiting.n }} waiting on you</strong>{% else %}Nothing here is waiting on you{% endif %}.</span>
+        <a class="section-link" href="/?project={{ p.name | urlencode }}" data-hotkey="o">Open in Now <kbd aria-hidden="true">o</kbd></a></p>
+      {{ due_buckets(work, "/projects/" ~ p.id ~ "/work") }}
+    </div>
 
     {% set repos = ready_to_merge | selectattr("branches") | list %}
     {% if repos or merged or merge_error or (ready_to_merge | selectattr("blocked") | list) %}
@@ -85,18 +61,22 @@
                   <code>{{ b.branch }}</code>
                   {% if b.item %}<a href="/decisions/{{ b.item.id }}">{{ ref(b.item.id) }}{{ b.item.title }}</a>{% endif %}
                 </div>
-                <div class="now-reason">{{ b.ahead }} commit{{ "s" if b.ahead != 1 }} to merge{% if b.behind %}, {{ b.behind }} behind{% endif %}
+                <div class="now-reason">{% if b.unrelated %}No history in common with {{ r.default_branch }}{% else %}{{ b.ahead }} commit{{ "s" if b.ahead != 1 }} to merge{% if b.behind %}, {{ b.behind }} behind{% endif %}{% endif %}
                   · {{ b.subject }} · {{ b.at | ago }}{% if b.worktree %} · in {{ b.worktree | home }}{% endif %}
                   {%- if b.subagent %} · by subagent “{{ b.subagent }}”{% if b.session %} of <a href="/sessions/{{ b.session.id }}">{{ b.session.name }}</a>{% endif %}
                   {%- elif b.session %} · by <a href="/sessions/{{ b.session.id }}">{{ b.session.name }}</a>{% endif %}</div>
                 {% if b.conflicts %}<div class="merge-conflicts">{{ icon("alert") }}Likely to conflict in {{ b.conflicts | join(", ") }}</div>{% endif %}
-                <code class="merge-command">{{ b.command | home }}</code>
+                {% if b.unrelated %}<span class="field-hint">No history in common with {{ r.default_branch }}, so no Merge.</span>
+                {% else %}<code class="merge-command">{{ b.command | home }}</code>{% endif %}
               </div>
+              {% if not b.unrelated %}
               <form method="post" action="/projects/{{ p.id }}/branches/merge">
                 <input type="hidden" name="repository" value="{{ r.folder.id }}">
                 <input type="hidden" name="branch" value="{{ b.branch }}">
                 <button type="submit" class="btn btn--sm {{ 'btn--secondary' if b.conflicts else 'btn--primary' }}"{% if r.blocked %} disabled{% endif %}>Merge into {{ r.default_branch }}</button>
+                <label class="inline-check"><input type="checkbox" name="clean_up" value="1" checked> then delete the branch and its worktree</label>
               </form>
+              {% endif %}
             </li>
           {% endfor %}
         </ul>

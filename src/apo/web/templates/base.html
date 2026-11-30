@@ -37,6 +37,10 @@
         {{ icon("zap") }}<span>Now</span>
         {% if badges.now %}<span class="nav-count" data-tone="accent" title="{{ badges.now }} thing{{ 's' if badges.now != 1 }} waiting on you" data-nav-count="now">{{ badges.now }}</span>{% endif %}
       </a>
+      <a href="/projects/agents" {% if active_nav == 'agents' %}aria-current="page"{% endif %}>
+        {{ icon("fleet") }}<span>Agents</span>
+        {% if badges.fleet %}<span class="nav-count" data-tone="warning" title="{{ badges.fleet }} session{{ 's' if badges.fleet != 1 }} waiting on you">{{ badges.fleet }}</span>{% endif %}
+      </a>
       <a href="/projects" {% if in_projects %}aria-current="page"{% endif %}>
         {{ icon("folder") }}<span>Projects</span>
       </a>
@@ -76,16 +80,17 @@
     <dl>
       <dt><kbd data-mod-key>Ctrl</kbd><kbd>K</kbd> or <kbd>:</kbd></dt><dd>Command palette — jump anywhere, or act</dd>
       <dt><kbd>/</kbd></dt><dd>Search</dd>
-      <dt><kbd>g</kbd> then <kbd>n</kbd> <kbd>p</kbd> <kbd>o</kbd> <kbd>w</kbd> <kbd>s</kbd> <kbd>d</kbd> <kbd>a</kbd></dt><dd>Now, Projects, Goals, Work, Agents, Decisions, Activity</dd>
+      <dt><kbd>g</kbd> then <kbd>n</kbd> <kbd>p</kbd> <kbd>o</kbd> <kbd>w</kbd> <kbd>s</kbd> <kbd>a</kbd></dt><dd>Now, Projects, Goals, Work, Agents, History</dd>
       <dt><kbd>g</kbd> then <kbd>f</kbd> <kbd>h</kbd> <kbd>,</kbd></dt><dd>Search, this guide, Settings</dd>
       <dt><kbd data-mod-key>Ctrl</kbd><kbd>↵</kbd></dt><dd>Send what you're typing</dd>
       <dt><kbd>?</kbd></dt><dd>This list</dd>
     </dl>
-    <h3>Lists (All projects, Work, Search)</h3>
+    <h3>Lists (All projects, Work, Agents, Search)</h3>
     <dl>
       <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next / previous</dd>
       <dt><kbd>↵</kbd> or <kbd>o</kbd></dt><dd>Open it</dd>
       <dt><kbd>p</kbd></dt><dd>Pin / unpin (Projects)</dd>
+      <dt><kbd>x</kbd></dt><dd>Tick it for the bulk bar (Work)</dd>
       <dt><kbd>e</kbd></dt><dd>Done (a Do it row on Work)</dd>
     </dl>
     <h3>A decision or action page</h3>
@@ -95,6 +100,7 @@
       <dt><kbd>e</kbd></dt><dd>Done (an action)</dd>
       <dt><kbd>a</kbd></dt><dd>Write an answer</dd>
       <dt><kbd>c</kbd></dt><dd>Copy the resume command</dd>
+      <dt><kbd>n</kbd></dt><dd>Next item (when opened from Now)</dd>
     </dl>
     </div>
     <div>
@@ -120,10 +126,9 @@
     </dl>
     <h3>Projects pages</h3>
     <dl>
-      <dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Overview, Work, Decisions, Agents, Activity</dd>
+      <dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Overview, Work, Agents, History</dd>
       <dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>Step through All projects and each project</dd>
       <dt><kbd>a</kbd> / <kbd>b</kbd></dt><dd>Add work / report a bug (Work)</dd>
-      <dt><kbd>n</kbd></dt><dd>New background session (Agents)</dd>
       <dt><kbd>p</kbd></dt><dd>Pin / unpin</dd>
       <dt><kbd>o</kbd></dt><dd>Open its queue in Now</dd>
     </dl>

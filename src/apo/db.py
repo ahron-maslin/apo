@@ -864,7 +864,7 @@ def _search_hit(conn: sqlite3.Connection, kind: str, rowid: int, terms: list[str
         s = dict(row)
         s["project_name"] = get_project_name(conn, s["project_id"]) if s["project_id"] else None
         hit = {"title": _session_name(s), "status": s["status"], "subkind": "session",
-               "href": f"/sessions#session-card-{s['id']}", "resume_command": session_resume_command(s)}
+               "href": f"/sessions/{s['id']}", "resume_command": session_resume_command(s)}
     else:
         row = conn.execute("SELECT id, title, status, project_id FROM outcomes WHERE id = ?", (rowid,)).fetchone()
         if row is None:
@@ -888,6 +888,17 @@ def _item_filter(label: str, owner: str, status: str):
 
 def search(conn: sqlite3.Connection, query: str, limit: int = 50, label: str = "", owner: str = "",
            status: str = "") -> list[dict]:
+    """_search_text, with an item named by its number or a session by its id first."""
+    keep = _item_filter(label, owner, status)
+    by_id = [h for h in _id_hits(conn, query) if h["kind"] != "item" or keep(h)]
+    if by_id and (query or "").strip().startswith("#"):
+        return by_id
+    found = {(h["kind"], h["ref"]) for h in by_id}
+    return by_id + [h for h in _search_text(conn, query, limit, label, owner, status) if (h["kind"], h["ref"]) not in found]
+
+
+def _search_text(conn: sqlite3.Connection, query: str, limit: int = 50, label: str = "", owner: str = "",
+                 status: str = "") -> list[dict]:
     """Every word has to match, anywhere in the title or text. Words of 3+
     characters go through the trigram index; shorter ones (which trigrams can't
     express) filter what that returns, or fall back to LIKE when they're all short."""
@@ -926,6 +937,20 @@ def search(conn: sqlite3.Connection, query: str, limit: int = 50, label: str = "
             if len([h for h in hits if h["kind"] == kind]) >= limit:
                 break
     return hits
+
+
+def _id_hits(conn: sqlite3.Connection, query: str) -> list[dict]:
+    """An item by its number (#447 or 447), or sessions by the start of their id or their
+    background agent id, whatever their status: what you have when you come from a terminal."""
+    text = (query or "").strip()
+    if re.fullmatch(r"#?\d+", text):
+        hit = _search_hit(conn, "item", int(text.lstrip("#")), [], "")
+        return [hit] if hit else []
+    if re.fullmatch(r"[0-9A-Za-z][\w-]{5,}", text):
+        rows = conn.execute("SELECT id FROM sessions WHERE claude_session_id LIKE ? OR agent_id LIKE ? "
+                            "ORDER BY last_seen_at DESC LIMIT 10", (text + "%", text + "%")).fetchall()
+        return [h for h in (_search_hit(conn, "session", r["id"], [], "") for r in rows) if h]
+    return []
 
 
 def _filter_date(value: str | None) -> str | None:
@@ -1027,7 +1052,7 @@ def search_transcripts(conn: sqlite3.Connection, query: str, timeout: float = 10
         clean = excerpt.replace("\\n", " ").replace('\\"', '"')
         hits.append({"kind": "transcript", "ref": sid, "title": _session_name(s), "status": s["status"],
                      "subkind": "transcript", "project_name": s["project_name"], "snippet": _snippet(clean, [query]),
-                     "href": f"/sessions#session-card-{s['id']}", "resume_command": session_resume_command(s),
+                     "href": f"/sessions/{s['id']}", "resume_command": session_resume_command(s),
                      "last_seen_at": s["last_seen_at"]})
     hits.sort(key=lambda h: h["last_seen_at"] or "", reverse=True)
     return hits[:limit]
@@ -1212,6 +1237,26 @@ def permission_mode_for_path(conn: sqlite3.Connection, path: str) -> str | None:
     """The permission mode a background session started in `path` gets: its project's."""
     repository = find_repository_by_path(conn, path)
     return AUTONOMY_MODES[project_autonomy(conn, repository["project_id"])] if repository else None
+
+
+def claude_profile_for_path(conn: sqlite3.Connection, path: str) -> Path | None:
+    """The Claude Code profile a background session started in `path` runs under: the
+    one keeping the transcript of its project's latest session. A session started in a
+    terminal ran with the folder's own environment, so it counts before a background
+    one, which may have been started from anywhere."""
+    from apo import claude_runtime
+
+    repository = find_repository_by_path(conn, path)
+    if repository is None:
+        return None
+    for row in conn.execute(
+        "SELECT claude_session_id FROM sessions WHERE project_id = ? "
+        "ORDER BY agent_kind IS 'background', last_seen_at DESC LIMIT 20", (repository["project_id"],),
+    ).fetchall():
+        profile = claude_runtime.session_profile(row["claude_session_id"])
+        if profile:
+            return profile
+    return None
 
 
 def list_standing_rules(conn: sqlite3.Connection, project_id: int) -> list[dict]:
@@ -1539,7 +1584,8 @@ def project_work(conn: sqlite3.Connection, project_id: int | None) -> dict:
         owner = _OWNER_WORDS.get(d.get("assignee") or "human", "you")
         item = {"id": d["id"], "kind": d["kind"], "title": d["title"], "owner": owner, "labels": d.get("labels") or [],
                 "note_count": d.get("note_count") or 0, "since": d["created_at"], "href": f"/decisions/{d['id']}", "summary": d.get("summary"),
-                "project_id": d["project_id"], "project_name": row["project_name"], "due_on": d.get("due_on")}
+                "project_id": d["project_id"], "project_name": row["project_name"], "due_on": d.get("due_on"),
+                "recommendation": d.get("recommendation")}
         status = d["status"]
         item["due_bucket"] = None if status in ("resolved", "cancelled") else due_bucket(d.get("due_on"))
         item["stuck"] = None
@@ -1554,7 +1600,10 @@ def project_work(conn: sqlite3.Connection, project_id: int | None) -> dict:
                                           "since": d.get("answered_at")})
         elif status == "in_progress":
             since = d.get("claimed_at") or d["created_at"]
+            session = conn.execute("SELECT id FROM sessions WHERE claude_session_id = ?",
+                                   (d.get("claimed_by_session_id"),)).fetchone()
             groups["in_progress"].append({**item, "state": "Claimed", "since": since,
+                                          "session_id": session["id"] if session else None,
                                           "stuck": stuck_info(since, "claimed with no activity")})
         elif open_blockers(conn, d["id"]):
             groups["waiting"].append({**item, "state": "Waits on " + ", ".join(f"#{b}" for b in open_blockers(conn, d["id"]))})
@@ -1563,7 +1612,9 @@ def project_work(conn: sqlite3.Connection, project_id: int | None) -> dict:
             target = "needs_you" if due else "waiting"
             groups[target].append({**item, "state": "Check on it" if due else f"Waiting on {d.get('waiting_on') or 'someone else'}"})
         elif owner == "agent":
-            groups["ready"].append({**item, "state": "Ready", "stuck": stuck_info(
+            dispatched = dispatched_session(conn, d) if d.get("dispatch_agent_id") else None
+            groups["ready"].append({**item, "state": "Ready", "dispatched": dispatch_in_flight(conn, d),
+                                    "session_id": dispatched["id"] if dispatched else None, "stuck": stuck_info(
                 d["created_at"], "ready, but no agent has picked it up")})
         else:
             state = {"decision": "Decide", "action": "Do it", "review": "Review"}.get(d["kind"], "Yours")
@@ -2153,7 +2204,21 @@ def complete_task(
         _item_event(conn, task_id, "item.completed", "Done" if outcome != "partial" else "Partly done",
                     actor=by, detail=note)
         _sync_repo_files(conn, task_id)
+        if completion.get("left_for_human"):
+            _leave_for_human(conn, task_id, completion["left_for_human"])
     return bool(cur.rowcount)
+
+
+def _leave_for_human(conn: sqlite3.Connection, task_id: int, text: str) -> int:
+    """What a finished task left for you, as an action on your Now: as text on the task
+    alone, nothing would ever bring it back to you."""
+    task = get_decision_request(conn, task_id)
+    first = next((line.strip() for line in text.splitlines() if line.strip()), text.strip())
+    return create_decision_request(
+        conn, project_id=task["project_id"], repository_id=task["repository_id"], kind="action",
+        title=f"Left for you by #{task_id}: {first[:80]}", question=f"{text}\n\nFrom #{task_id} {task['title']}.",
+        requested_by="agent", outcome_id=task.get("outcome_id"),
+    )
 
 
 def retry_task(conn: sqlite3.Connection, task_id: int, note: str | None = None, by: str = "human") -> bool:
@@ -4191,6 +4256,17 @@ def _session_name(s: dict) -> str:
     return s.get("project_name") or os.path.basename((s.get("cwd") or "").rstrip("/")) or s["claude_session_id"][:8]
 
 
+def now_next_item(conn: sqlite3.Connection, decision_id: int) -> dict | None:
+    """The request after this one among those Now asks you about, in Now's order: where
+    answering an item opened from Now goes next. None after the last."""
+    lanes = now_queue(conn)
+    ids = list(dict.fromkeys(i["decision"]["id"] for lane in ("problems", "your_move", "asks")
+                             for i in lanes[lane] if i.get("decision")))
+    rest = ids[ids.index(decision_id) + 1:] if decision_id in ids else ids
+    nxt = next((i for i in rest if i != decision_id), None)
+    return {"id": nxt, "title": get_decision_request(conn, nxt)["title"]} if nxt else None
+
+
 def now_queue(conn: sqlite3.Connection, project_id: int | None = None) -> dict:
     """Lanes, each a list of items {key, kind, project_name, title, reason, since,
     effort, score, ...}: problems (faults only the human can recover), your_move
@@ -4380,6 +4456,15 @@ def time_boxed_plan(queue: dict, minutes: float | None) -> list[dict]:
 
 
 BULK_ACCEPT_MIN_CONFIDENCE = 85
+# Accept in bulk can be loosened on its page, never below this.
+BULK_ACCEPT_FLOOR = 50
+
+
+def bulk_accept_threshold(value) -> int:
+    try:
+        return max(BULK_ACCEPT_FLOOR, min(100, int(value)))
+    except (TypeError, ValueError):
+        return BULK_ACCEPT_MIN_CONFIDENCE
 
 
 def bulk_accept_candidates(conn: sqlite3.Connection, project_id: int | None = None,
@@ -4412,9 +4497,10 @@ def bulk_accept_candidates(conn: sqlite3.Connection, project_id: int | None = No
     return candidates
 
 
-def bulk_accept(conn: sqlite3.Connection, ids: Iterable[int]) -> list[int]:
+def bulk_accept(conn: sqlite3.Connection, ids: Iterable[int],
+                min_confidence: int = BULK_ACCEPT_MIN_CONFIDENCE) -> list[int]:
     """Eligibility is checked again here, not trusted from the form."""
-    eligible = {d["id"]: d for d in bulk_accept_candidates(conn)}
+    eligible = {d["id"]: d for d in bulk_accept_candidates(conn, min_confidence=bulk_accept_threshold(min_confidence))}
     accepted = []
     for decision_id in ids:
         d = eligible.get(decision_id)
@@ -4900,6 +4986,72 @@ def court_metrics(conn: sqlite3.Connection, now: datetime | None = None) -> dict
         "median_answer_minutes": round(statistics.median(latencies)) if latencies else None,
         "answered_this_week": len(latencies),
     }
+
+
+def session_terminal_command(s: dict) -> str:
+    """What opens a session in a terminal. A background session that's still running is
+    attached to: resuming it would start a second process on the same conversation."""
+    import shlex
+
+    if s.get("status") != "ended" and s.get("agent_kind") == "background" and s.get("agent_id"):
+        return f"claude attach {shlex.quote(s['agent_id'])}"
+    return session_resume_command(s) or f"claude --resume {shlex.quote(s['claude_session_id'])}"
+
+
+def items_for_sessions(conn: sqlite3.Connection, sessions: list[dict]) -> dict[str, dict]:
+    """The task each session works on (claimed, or was started on in the background), by
+    claude session id; the latest one when there were several."""
+    claude_ids = [s["claude_session_id"] for s in sessions]
+    by_agent = {s["agent_id"]: s["claude_session_id"] for s in sessions if s.get("agent_id")}
+    if not claude_ids:
+        return {}
+    marks = ", ".join("?" * len(claude_ids))
+    agent_marks = ", ".join("?" * len(by_agent)) or "NULL"
+    found: dict[str, dict] = {}
+    for row in conn.execute(
+        "SELECT id, title, status, claimed_by_session_id, dispatch_agent_id FROM decision_requests "
+        f"WHERE claimed_by_session_id IN ({marks}) OR dispatch_agent_id IN ({agent_marks}) "
+        "ORDER BY COALESCE(claimed_at, dispatched_at, created_at)", (*claude_ids, *by_agent)):
+        owner = row["claimed_by_session_id"] if row["claimed_by_session_id"] in claude_ids else by_agent.get(row["dispatch_agent_id"])
+        if owner:
+            found[owner] = {"id": row["id"], "title": row["title"], "status": row["status"]}
+    return found
+
+
+def item_connections(conn: sqlite3.Connection, item: dict) -> dict:
+    """What an item's page links to: its goal, the session that filed it, and the sessions
+    that worked on it (claimed it, were started on it, or were handed its answer), as
+    claude session ids."""
+    goal = None
+    if item.get("outcome_id"):
+        row = conn.execute("SELECT id, title, status FROM outcomes WHERE id = ?", (item["outcome_id"],)).fetchone()
+        goal = dict(row) if row else None
+    dispatched = dispatched_session(conn, item)
+    filed_by = item.get("origin_session_id")
+    workers = [item.get("claimed_by_session_id"), dispatched["claude_session_id"] if dispatched else None,
+               item.get("delivered_to_session")]
+    return {"goal": goal, "filed_by": filed_by,
+            "workers": [w for w in dict.fromkeys(workers) if w and w != filed_by]}
+
+
+def session_connections(conn: sqlite3.Connection, session: dict) -> dict:
+    """What a session's page links to: the items it worked on (claimed, was started on, or
+    was handed the answer to), the requests it filed, open ones first, and their goals."""
+    claude_id = session["claude_session_id"]
+    fields = "id, title, kind, status, outcome_id"
+    asked = [dict(r) for r in conn.execute(
+        f"SELECT {fields} FROM decision_requests WHERE origin_session_id = ? "
+        "ORDER BY status != 'open', id DESC LIMIT 20", (claude_id,))]
+    asked_ids = {i["id"] for i in asked}
+    working = [dict(r) for r in conn.execute(
+        f"SELECT {fields} FROM decision_requests WHERE claimed_by_session_id = ? OR delivered_to_session = ? "
+        "OR (dispatch_agent_id IS NOT NULL AND dispatch_agent_id = ?) ORDER BY id DESC LIMIT 20",
+        (claude_id, claude_id, session.get("agent_id"))) if r["id"] not in asked_ids]
+    goal_ids = [g for g in dict.fromkeys([session.get("outcome_id"), *(i["outcome_id"] for i in working + asked)]) if g]
+    goals = [dict(r) for r in conn.execute(
+        f"SELECT id, title, status FROM outcomes WHERE id IN ({', '.join('?' * len(goal_ids))})", goal_ids)] \
+        if goal_ids else []
+    return {"working": working, "asked": asked, "goals": goals}
 
 
 def session_resume_command(s: dict) -> str | None:
@@ -5629,6 +5781,7 @@ def record_session_summary(
 
 def list_sessions(
     conn: sqlite3.Connection, include_ended: bool = False, ended_since: str | None = None,
+    claude_session_ids: Iterable[str] | None = None,
 ) -> list[dict]:
     """Enriched rows for the fleet view / /api/sessions, derived here — the one place
     — so nothing else duplicates the logic:
@@ -5659,7 +5812,12 @@ def list_sessions(
         LEFT JOIN decision_requests ON decision_requests.id = open_requests.first_id
     """
     params: list = []
-    if ended_since is not None:
+    if claude_session_ids is not None:
+        params = list(dict.fromkeys(claude_session_ids))
+        if not params:
+            return []
+        query += f" WHERE sessions.claude_session_id IN ({', '.join('?' * len(params))})"
+    elif ended_since is not None:
         query += " WHERE sessions.status != 'ended' OR sessions.last_seen_at >= ?"
         params.append(ended_since)
     elif not include_ended:

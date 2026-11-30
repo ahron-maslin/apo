@@ -192,7 +192,7 @@ def test_the_ended_recently_list_shows_each_sessions_verdict_and_reason(client, 
     db.session_end(conn, "s-1", "exit")
 
     html = client.get(f"/projects/{project['id']}/agents").text
-    ended = html[html.index("Ended recently"):]
+    ended = html[html.index('id="stage-ended"'):]
 
     assert "verdict-abandoned" in ended and "unfinished" in ended
 

@@ -1,0 +1,20 @@
+{#
+  Reply to a session that finished its turn, from wherever it's listed. Context:
+  reply_session, reply_plan (db.continue_plan), reply_next (where to come back to).
+#}
+{% from "_macros.html" import icon %}
+<details class="reply-box disclosure">
+  <summary>{{ icon("chevron-right", cls="chev") }}Reply…</summary>
+  <form method="post" action="/sessions/{{ reply_session.id }}/continue" class="form-stack">
+    {% if reply_next %}<input type="hidden" name="next" value="{{ reply_next }}">{% endif %}
+    <label class="sr-only" for="reply-{{ reply_session.id }}">What should it do next?</label>
+    <textarea id="reply-{{ reply_session.id }}" class="textarea" name="message" rows="2" data-submit-shortcut
+              placeholder="{{ 'What should the fresh session do?' if reply_plan.recommend == 'fresh' else 'What should it do next? Empty: carry on.' }}"
+              {% if reply_plan.recommend == "fresh" %}required{% endif %}></textarea>
+    <div class="reply-box-actions">
+      <button type="submit" class="btn btn--primary btn--sm">{{ "Send to a fresh session" if reply_plan.recommend == "fresh" else "Send" }}</button>
+      <a class="section-link" href="/sessions/{{ reply_session.id }}#continue">More ways to continue</a>
+    </div>
+    {% if reply_plan.recommend == "fresh" %}<p class="field-hint">{{ reply_plan.reason }}</p>{% endif %}
+  </form>
+</details>

@@ -215,8 +215,8 @@ def test_overview_tab(client, acme):
 
     assert "Sell the app on Etsy" in text
     assert f'href="/projects/{acme["id"]}/settings"' in text
-    assert "Launch the listing" in text and "Pick a queue" in text
-    for tab in ("work", "decisions", "agents", "activity"):
+    assert "Launch the listing" in text and "1 waiting on you" in text
+    for tab in ("work", "agents", "activity"):
         assert f'href="/projects/{acme["id"]}/{tab}"' in text
 
 

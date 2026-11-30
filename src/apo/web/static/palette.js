@@ -12,6 +12,7 @@
   //   decline 12 [note]    decline
   //   snooze 12 tomorrow   2h | tonight | tomorrow | week | blocks
   //   seen                 mark "while you were away" seen
+  //   task acme <title>    a task for an agent (run: and start it now; me: for you; bug)
   //   go <page>            now | sessions | decisions | activity | settings
   //   anything else        fuzzy search: pages, projects, #requests, sessions
 
@@ -20,6 +21,12 @@
                         week: "until next week", until_blocks: "until it blocks" };
   var VERBS = { accept: "accept", y: "accept", answer: "answer", a: "answer", done: "done", e: "done",
                 decide: "decide", decline: "decline", snooze: "snooze" };
+
+  // task / run / bug / me <project> <title>: new work, from anywhere.
+  var NEW_WORK = { task: { kind: "task", label: "Add a task for an agent to" },
+                   run: { kind: "task", run: true, label: "Add a task and start an agent on it in" },
+                   bug: { kind: "bug", label: "Report a bug to" },
+                   me: { kind: "me", label: "Add something for you to" } };
 
   function request(data, id) {
     return (data.requests || []).filter(function (r) { return r.id === id; })[0] || null;
@@ -47,14 +54,17 @@
       var q = words.slice(1).join(" ");
       return { label: "Search everything for “" + q + "”", run: { href: "/search?q=" + encodeURIComponent(q) } };
     }
-    if (first === "bug" && words.length > 2) {
+    if (NEW_WORK[first] && words.length > 2) {
       var name = words[1].toLowerCase();
       var project = (data.projects || []).filter(function (p) { return p.name.toLowerCase() === name; })[0]
         || (data.projects || []).filter(function (p) { return p.name.toLowerCase().indexOf(name) === 0; })[0];
       if (!project || !project.id) return { label: "No project called " + words[1], error: true };
-      var bugTitle = words.slice(2).join(" ");
-      return { label: "Report a bug to " + project.name + ": " + bugTitle,
-               run: { method: "post", action: "/projects/" + project.id + "/items", fields: { kind: "bug", title: bugTitle } } };
+      var newTitle = words.slice(2).join(" ");
+      var how = NEW_WORK[first];
+      var fields = { kind: how.kind, title: newTitle };
+      if (how.run) fields.run_now = "1";
+      return { label: how.label + " " + project.name + ": " + newTitle,
+               run: { method: "post", action: "/projects/" + project.id + "/items", fields: fields } };
     }
     if (first === "view" && words.length > 1) {
       var viewName = words.slice(1).join(" ");
@@ -147,11 +157,21 @@
                      href: p.id ? "/projects/" + p.id + "/activity" : "/projects/activity" });
     });
     (data.sessions || []).forEach(function (s) {
-      entries.push({ label: s.title, sub: "Session · " + (s.project || "no project") + " · " + s.status, href: s.href });
+      entries.push({ label: s.title, sub: "Session · " + (s.project || "no project") + " · " + s.status, href: s.href,
+                     ids: (s.ids || "").toLowerCase().split(/\s+/).filter(Boolean) });
     });
     var q = query.trim().replace(/^#(?=\d)/, "#");
+    var number = /^#?(\d+)$/.exec(q);
+    if (number && !request(data, parseInt(number[1], 10))) {
+      entries.push({ label: "#" + number[1], sub: "Open item #" + number[1], href: "/decisions/" + number[1], pinned: true });
+    }
+    // A session id or background agent id pasted from a terminal.
+    function idScore(e) {
+      var lower = q.toLowerCase();
+      return lower.length >= 4 && (e.ids || []).some(function (id) { return id.indexOf(lower) === 0; }) ? 900 : -1;
+    }
     return entries
-      .map(function (e) { return { e: e, s: fuzzyScore(q, e.label) }; })
+      .map(function (e) { return { e: e, s: e.pinned ? 2000 : Math.max(fuzzyScore(q, e.label), idScore(e)) }; })
       .filter(function (x) { return x.s >= 0; })
       .sort(function (a, b) { return b.s - a.s; })
       .slice(0, limit || 8)

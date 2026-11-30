@@ -2,6 +2,7 @@
 {% from "_macros.html" import empty_state %}
 
 {% block tab %}
+{% include "_decision_log.html" %}
 <form method="get" class="activity-filter">
   <label class="inline-check"><input type="checkbox" name="all" value="1" onchange="this.form.submit()"{% if show_all %} checked{% endif %}> Include routine turns</label>
 </form>

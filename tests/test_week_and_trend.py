@@ -77,24 +77,25 @@ def test_week_overview_counts_reopened_and_ignores_other_weeks(conn):
     assert old not in [i["id"] for i in acme["finished"]["items"]]
 
 
-def test_week_page_and_range_selector(db_path, conn):
+def test_the_week_at_a_glance_is_in_the_weekly_report(db_path, conn):
     p = db.get_or_create_project(conn, "acme")["id"]
     t = db.create_task(conn, project_id=p, title="Ship it")
     db.complete_task(conn, t)
     client = TestClient(app_module.app)
     page = client.get("/projects/week")
-    assert page.status_code == 200 and "Ship it" in page.text and "acme" in page.text
-    assert "Ship it" not in client.get("/projects/week?week=last").text
+    glance = page.text[page.text.index('id="week-overview"'):]
+    assert page.status_code == 200 and "Ship it" in glance and "acme" in glance
+    last = client.get("/projects/week?week=last").text
+    assert "Ship it" not in last[last.index('id="week-overview"'):]
     today = datetime.now().astimezone().date()
-    assert "Ship it" in client.get(f"/projects/week?start={today - timedelta(days=2)}&end={today}").text
-    assert client.get("/projects/week?start=nope").status_code == 400
-    assert client.get("/projects/report").status_code == 200
+    assert "Ship it" in client.get(f"/projects/week?end={today}").text
+    assert client.get("/projects/report?end=nope").status_code == 400
 
 
-def test_palette_and_overview_link_to_week(db_path):
+def test_palette_and_overview_link_to_the_weekly_report(db_path):
     client = TestClient(app_module.app)
-    assert "/projects/week" in [p["href"] for p in client.get("/api/palette").json()["pages"]]
-    assert "/projects/week" in client.get("/projects").text
+    assert "/projects/report" in [p["href"] for p in client.get("/api/palette").json()["pages"]]
+    assert "/projects/report" in client.get("/projects").text
 
 
 def test_outcome_trend_series_and_stall(conn):
