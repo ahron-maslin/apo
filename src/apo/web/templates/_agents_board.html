@@ -6,7 +6,7 @@
 {% set show_project = board.show_project %}
 <div id="fleet-sections" data-keylist>
   {% for key, title, hint, sessions in board.stages %}{% if sessions %}
-  <section class="fleet-project fleet-stage" id="stage-{{ key }}" data-project="__stage_{{ key }}__" aria-labelledby="stage-{{ key }}-heading">
+  <section class="fleet-project fleet-project--wide fleet-stage" id="stage-{{ key }}" data-project="__stage_{{ key }}__" aria-labelledby="stage-{{ key }}-heading">
     <div class="section-head">
       <h2 class="section-title" id="stage-{{ key }}-heading">{{ title }} <span class="count-chip">{{ sessions | length }}</span></h2>
       <p class="hint">{{ hint }}</p>
@@ -18,7 +18,7 @@
   {% endif %}{% endfor %}
 
   {% if board.queued %}
-  <section class="fleet-project fleet-stage" id="stage-queued" data-project="__stage_queued__" aria-labelledby="stage-queued-heading">
+  <section class="fleet-project fleet-project--wide fleet-stage" id="stage-queued" data-project="__stage_queued__" aria-labelledby="stage-queued-heading">
     <div class="section-head">
       <h2 class="section-title" id="stage-queued-heading">Queued <span class="count-chip">{{ board.queued | length }}</span></h2>
       <p class="hint">Ready for an agent: start one now, or the next <code>/decisions</code> in its folder picks it up.</p>
@@ -44,7 +44,7 @@
   {% endif %}
 
   {% if board.ended %}
-  <section class="fleet-project fleet-stage" id="stage-ended" data-project="__stage_ended__" aria-labelledby="stage-ended-heading">
+  <section class="fleet-project fleet-project--wide fleet-stage" id="stage-ended" data-project="__stage_ended__" aria-labelledby="stage-ended-heading">
     <div class="section-head">
       <h2 class="section-title" id="stage-ended-heading">Ended <span class="count-chip">{{ board.ended | length }}</span></h2>
       <p class="hint">The last {{ board.ended_days }} days</p>

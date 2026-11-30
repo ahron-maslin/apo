@@ -1590,3 +1590,6 @@ a.stat:hover { background: var(--surface-2); }
 .accept-thresholds { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0 0 var(--s-4); font-size: var(--fs-sm); }
 .accept-thresholds a { padding: 2px var(--s-2); border-radius: var(--r-sm); text-decoration: none; color: var(--text-2); }
 .accept-thresholds a[aria-current="true"] { background: var(--surface-2); color: var(--text); font-weight: 600; }
+#fleet-sections > .fleet-stage { grid-column: 1 / -1; }
+.fleet-stage .fleet-grid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.fleet-stage > .section-head { flex-wrap: wrap; }
