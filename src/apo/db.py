@@ -1052,7 +1052,7 @@ def search_transcripts(conn: sqlite3.Connection, query: str, timeout: float = 10
         clean = excerpt.replace("\\n", " ").replace('\\"', '"')
         hits.append({"kind": "transcript", "ref": sid, "title": _session_name(s), "status": s["status"],
                      "subkind": "transcript", "project_name": s["project_name"], "snippet": _snippet(clean, [query]),
-                     "href": f"/sessions#session-card-{s['id']}", "resume_command": session_resume_command(s),
+                     "href": f"/sessions/{s['id']}", "resume_command": session_resume_command(s),
                      "last_seen_at": s["last_seen_at"]})
     hits.sort(key=lambda h: h["last_seen_at"] or "", reverse=True)
     return hits[:limit]
