@@ -9,8 +9,8 @@
 {% block title %}{{ p.name if p else "All projects" }} — apo{% endblock %}
 {% block body_class %}page-project{% endblock %}
 
-{% set tabs = [("overview", "Overview", ""), ("work", "Work", "/work"), ("decisions", "Decisions", "/decisions"),
-               ("agents", "Agents", "/agents"), ("activity", "Activity", "/activity")] %}
+{% set tabs = [("overview", "Overview", ""), ("work", "Work", "/work"), ("agents", "Agents", "/agents"),
+               ("activity", "History", "/activity")] %}
 {% set tab_suffix = {"overview": "", "work": "/work", "decisions": "/decisions", "agents": "/agents", "activity": "/activity", "settings": "/settings"}[tab] %}
 {% set all_suffix = "" if tab == "settings" else tab_suffix %}
 {% set scope_base = "/projects/" ~ p.id if p else "/projects" %}

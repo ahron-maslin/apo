@@ -8,8 +8,8 @@ from fastapi.testclient import TestClient
 
 from apo import db
 
-TABS = ["Overview", "Work", "Decisions", "Agents", "Activity"]
-SUFFIXES = ["", "/work", "/decisions", "/agents", "/activity"]
+TABS = ["Overview", "Work", "Agents", "History"]
+SUFFIXES = ["", "/work", "/agents", "/activity"]
 
 
 @pytest.fixture
@@ -45,7 +45,7 @@ def _all_paths(two):
     return [f"/projects{s}" for s in SUFFIXES] + [f"/projects/{pid}{s}" for s in SUFFIXES]
 
 
-def test_every_projects_page_has_the_sidebar_and_the_same_five_tabs(client, two):
+def test_every_projects_page_has_the_sidebar_and_the_same_four_tabs(client, two):
     for path in _all_paths(two):
         html = client.get(path).text
         rail = _nav(html, "project-rail")
@@ -58,10 +58,10 @@ def test_every_projects_page_has_the_sidebar_and_the_same_five_tabs(client, two)
 def test_changing_project_keeps_the_tab(client, two):
     acme, beta = two
 
-    rail = _nav(client.get(f"/projects/{acme['id']}/decisions").text, "project-rail")
+    rail = _nav(client.get(f"/projects/{acme['id']}/activity").text, "project-rail")
 
-    assert 'href="/projects/decisions"' in rail
-    assert f'href="/projects/{beta["id"]}/decisions"' in rail
+    assert 'href="/projects/activity"' in rail
+    assert f'href="/projects/{beta["id"]}/activity"' in rail
     assert "acme" in _current(rail)
 
 
@@ -151,7 +151,7 @@ def _main(html):
 
 
 @pytest.mark.parametrize("old,new", [
-    ("/outcomes", "/projects"), ("/sessions", "/projects/agents"), ("/decisions", "/projects/decisions"),
+    ("/outcomes", "/projects"), ("/sessions", "/projects/agents"), ("/decisions", "/projects/activity#decision-log"),
     ("/activity", "/projects/activity"),
 ])
 def test_old_pages_redirect_to_their_all_projects_tab(client, two, old, new):
@@ -163,7 +163,7 @@ def test_old_pages_redirect_to_their_all_projects_tab(client, two, old, new):
 def test_old_links_to_one_project_land_on_that_projects_tab(client, two):
     acme = two[0]
 
-    assert client.get("/decisions?project=acme", follow_redirects=False).headers["location"] == f"/projects/{acme['id']}/decisions"
+    assert client.get("/decisions?project=acme", follow_redirects=False).headers["location"] == f"/projects/{acme['id']}/activity#decision-log"
     assert client.get("/activity?project=acme&all=1", follow_redirects=False).headers["location"] == f"/projects/{acme['id']}/activity?all=1"
 
 

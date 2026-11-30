@@ -73,7 +73,7 @@ def test_summary_shown_on_dashboard_and_detail_with_full_context_folded_away(db_
     )
     decision_id = create_resp.json()["id"]
 
-    dashboard_resp = client.get("/decisions")
+    dashboard_resp = client.get("/projects/work")
     assert "Pick a mobile nav pattern to unblock MobileMenu.tsx." in dashboard_resp.text
 
     detail_resp = client.get(f"/decisions/{decision_id}")
@@ -517,9 +517,9 @@ def test_api_now_returns_the_ranked_lanes(db_path):
     assert set(data) >= {"problems", "your_move", "asks", "in_transit", "review", "quiet"}
 
 
-def test_decisions_without_a_project_lists_every_projects_open_ones(db_path):
-    """It used to open on the alphabetically first project and could say "You're all
-    caught up" while other projects had open decisions."""
+def test_now_without_a_project_lists_every_projects_open_ones(db_path):
+    """The old Decisions page opened on the alphabetically first project and could say
+    "You're all caught up" while other projects had open decisions. Now has them all."""
     from apo import db
 
     client = make_client(db_path)
@@ -530,12 +530,11 @@ def test_decisions_without_a_project_lists_every_projects_open_ones(db_path):
         if name == "alpha":
             db.answer_decision_request(conn, decision_id, "done")
 
-    text = client.get("/decisions").text
-    waiting = text.split("Decision log")[0]
+    text = client.get("/").text
+    move = re.search(r'<section class="section now-lane lane-your_move".*?</section>', text, re.S).group(0)
 
-    assert "All projects" in text
-    assert "Pick a queue" in waiting and "Rotate key" in waiting
-    assert "Nothing here" not in waiting
+    assert "Pick a queue" in move and "Rotate key" in move
+    assert "Nothing here" not in move
     assert "all caught up" not in text.lower()
 
 
@@ -555,7 +554,7 @@ def test_palette_data_covers_pages_projects_open_requests_and_sessions(db_path, 
 
     data = client.get("/api/palette").json()
 
-    assert {"Now", "Projects", "Agents", "Decisions", "Activity", "Settings"} <= {p["label"] for p in data["pages"]}
+    assert {"Now", "Projects", "Agents", "History", "Weekly report", "Settings"} <= {p["label"] for p in data["pages"]}
     assert "acme" in {p["name"] for p in data["projects"]}
     assert [r["id"] for r in data["requests"]] == [open_id]
     assert data["requests"][0]["options"] == ["Postgres", "SQLite"]
@@ -1182,10 +1181,9 @@ def test_nav_shows_open_decision_count_excluding_archived_projects(db_path):
     db.create_decision_request(conn, project_id=archived["id"], title="Old", question="Q?")
     db.archive_project(conn, archived["id"])
 
-    resp = client.get("/projects")  # the count sits on the Decisions tab
+    resp = client.get("/projects")  # the count sits on Now in the top bar
 
-    tabs = re.search(r'<nav class="project-tabs".*?</nav>', resp.text, re.S).group(0)
-    assert re.search(r'Decisions <span class="count-chip">2</span>', tabs)
+    assert 'data-nav-count="now">2</span>' in resp.text
 
 
 def test_decision_detail_links_back_to_its_project(db_path):

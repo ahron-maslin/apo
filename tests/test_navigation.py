@@ -28,7 +28,7 @@ def test_the_top_bar_is_now_agents_projects_settings_with_search_in_the_header(c
 
 
 @pytest.mark.parametrize("path,label", [("/projects", "Overview"), ("/outcomes", "Overview"), ("/sessions", "Agents"),
-                                        ("/decisions", "Decisions"), ("/activity", "Activity")])
+                                        ("/decisions", "History"), ("/activity", "History")])
 def test_the_old_cross_project_pages_land_on_their_all_projects_tab(client, path, label):
     html = client.get(path).text
 

@@ -1573,3 +1573,6 @@ a.stat:hover { background: var(--surface-2); }
 .work-needs-you .section-link { margin-left: auto; }
 .work-needs-you-rows > summary { cursor: pointer; font-weight: 600; }
 .work-needs-you-rows[open] > summary { margin-bottom: var(--s-3); }
+.now-projects { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-2); margin: 0 0 var(--s-3); font-size: var(--fs-sm); }
+.now-projects a { display: inline-flex; align-items: center; gap: var(--s-1); padding: 2px var(--s-2); border: 1px solid var(--border); border-radius: 999px; color: var(--text-2); text-decoration: none; }
+.now-projects a[aria-current="true"] { background: var(--surface-2); color: var(--text); border-color: var(--text-3); }

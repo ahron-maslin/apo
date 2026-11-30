@@ -28,7 +28,7 @@ def test_goals_then_what_needs_you_then_what_happened(client, acme):
 
     html = client.get(f"/projects/{acme['id']}").text
 
-    assert html.index('id="goals-heading"') < html.index('id="needs-heading"') < html.index('id="recent-heading"')
+    assert html.index('id="goals-heading"') < html.index('class="work-needs-you"') < html.index('id="recent-heading"')
     assert "At a glance" not in html and 'class="detail-aside' not in html
 
 

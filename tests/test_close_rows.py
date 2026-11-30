@@ -33,8 +33,7 @@ def _cancel_next(html, item_id):
     return None
 
 
-@pytest.mark.parametrize("page", ["/", "/projects/{pid}", "/projects/{pid}/decisions", "/projects/decisions",
-                                  "/search?q=webhook"])
+@pytest.mark.parametrize("page", ["/", "/projects/{pid}/work", "/projects/work", "/search?q=webhook"])
 def test_every_list_can_close_an_open_row_and_come_back(client, acme, page):
     page = page.format(pid=acme["id"])
     back = _cancel_next(client.get(page).text, acme["item"])

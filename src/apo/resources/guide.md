@@ -6,9 +6,10 @@ It costs no LLM tokens to run. Everything you see comes from Claude Code's own h
 
 ## Finding your way
 
-The top bar has four places:
+The top bar has five places:
 
-- **Now:** everything that needs you, across all projects.
+- **Now:** everything that needs you, across all projects. The project chips at the top narrow it to one.
+- **Agents:** every agent's work, from queued to finished, across projects (also each project's Agents tab).
 - **Projects:** the home. Each project has its own page with tabs.
 - **Search.**
 - **Settings.**
@@ -16,17 +17,18 @@ The top bar has four places:
 Everything under **Projects** has the same layout, with two controls that are always there:
 
 - **The sidebar picks the scope:** *All projects* at the top, then each project (pinned first, worst health next).
-- **The tabs pick the view:** **Overview · Work · Decisions · Agents · Activity** (`1`–`5`).
+- **The tabs pick the view:** **Overview · Work · Agents · History** (`1`–`4`).
 
-Each keeps the other: choose a project in the sidebar and you land on the same tab for that project; choose a tab and you stay in the same scope. So "acme → Decisions" and "All projects → Decisions" are the same page, filtered or not. `[` and `]` step through All projects and each project, staying on the tab. On a phone the sidebar becomes a project picker at the top.
+Each keeps the other: choose a project in the sidebar and you land on the same tab for that project; choose a tab and you stay in the same scope. So "acme → Work" and "All projects → Work" are the same page, filtered or not. `[` and `]` step through All projects and each project, staying on the tab. On a phone the sidebar becomes a project picker at the top.
 
 | Tab | All projects | One project |
 |---|---|---|
-| Overview | Every project's health and counts, and every goal | Goals, what needs you, what changed |
+| Overview | Every project's health and counts (with branches waiting to merge), and every goal | Goals, a line saying what waits on you, what's ready to merge, what changed |
 | Work | Everything open across projects, by where it stands | The project's backlog |
-| Decisions | What's waiting on you, and the log of everything decided | The same, for the project |
-| Agents | Every session, live | The project's sessions |
-| Activity | Everything that happened | The project's history |
+| Agents | Every session by stage, and the tasks queued for an agent | The same, for the project |
+| History | The log of everything decided, then everything that happened | The same, for the project |
+
+Things link to each other wherever they're shown: an item's page has a **Connections** panel (its goal, the session that asked, the session working on it, its branch, what it waits on and what it blocks), and a session's page shows the task it works on, what it asked you, its goal and its branch. Search and the palette find any item by its number (`#447`) and any session by the start of its id, the way a terminal shows it.
 
 ## The ideal way to work with it
 
@@ -58,11 +60,12 @@ Then start **goals**: the concrete results you're working toward, each with a ch
 
 Agents file a **decision** (pick an option) or an **action** (something only you can do) through the MCP server. Then they keep going on whatever's safe. You don't watch terminals: Now, and notifications if you turn them on, tell you when you're needed.
 
-For work that doesn't need you at the keyboard, add it under **New work** on the project's Work tab (a task or a bug) and tick *Start a background session on it now*. Every session started from the dashboard goes through a work item, so what it was asked to do stays on the Work tab.
+For work that doesn't need you at the keyboard, add it under **New work** (on Work, or **New** on Now) and tick *Start an agent on it now* beside **Add**. A task that's already ready starts from its row on Work, its step on a goal, the Queued list on Agents, or several at once with the bulk bar's **Start agents**. Every session started from the dashboard goes through a work item, so what it was asked to do stays on the Work tab. The palette does it from anywhere: `task acme Add rate limits`, or `run acme …` to start it too.
 
 ### 4. Answer from Now
 
-- Most items are one click: a decision's **Accept** button carries the agent's suggestion and how sure it is. With a few minutes free, `t` runs a 5-minute lightning round.
+- Most items are one click: a decision's **Accept** button carries the agent's suggestion and how sure it is (`y` on the selected row). With a few minutes free, `t` runs a 5-minute lightning round.
+- An item you open from Now leads back to Now: answering it goes straight on to the next one (or `n`), and back to Now after the last.
 - For an action: do the thing, then press **Done**. If it has a check, the check runs first.
 - **Snooze** what can wait.
 - Answer each item in **one** place. If you settle something in a chat with the agent, the agent records it with `answer_decision_request`, so the dashboard and the repo stay in step.
@@ -86,7 +89,7 @@ The **Review** lane holds turns that finished while you weren't looking. Read th
 - **Weekly report** (Projects → Weekly report, or a project's Overview): per project, what got done and decided, what's blocked on you or overdue, how long agents waited on you, and commits. **Copy as Markdown** for a status update, or **Print**.
 - **Projects:** anything red or amber, anything dormant you meant to keep going.
 - **Time in your court** (the weekly report, or hover Now's summary line): are agents waiting on you more than they should?
-- **Activity** for what happened.
+- **History** for what happened and what you decided.
 
 ### Usage limits
 
@@ -213,7 +216,9 @@ When an agent closes an item or a task from the repo, the item says where the wo
 
 **Merge** on a finished item merges its branch (the one the agent named with `branch`, else the one it closed the item from) into the default branch. It's plain git, no agent: the page shows the exact command first. The merge happens in the checkout that has the default branch, which must have no uncommitted changes to tracked files; if the default branch isn't checked out anywhere, a fast-forward just moves it, and anything else merges in a temporary checkout that is removed afterwards. A conflict is backed out and the page names the files, so nothing is left half-merged. Nothing is pushed.
 
-**Ready to merge** on a project's Overview lists every local branch with commits its main branch doesn't have, newest first, each with how far ahead and behind it is, the worktree it's checked out in, the item it belongs to, and the files it would likely conflict in. Each has the same Merge button. A branch whose work is already in the main branch another way, squash-merged or with the main branch restarted from its files, isn't listed. A branch with no history in common with the main branch is listed without a Merge button: git won't merge it, and forcing it would bring its whole history in. The section only appears when something is waiting.
+**Ready to land** on Now lists that finished work across every project, and project rows count it ("2 to merge"). **Ready to merge** on a project's Overview lists every local branch with commits its main branch doesn't have, newest first, each with how far ahead and behind it is, the worktree it's checked out in, the item it belongs to, and the files it would likely conflict in. Each has the same Merge button. A branch whose work is already in the main branch another way, squash-merged or with the main branch restarted from its files, isn't listed. A branch with no history in common with the main branch is listed without a Merge button: git won't merge it, and forcing it would bring its whole history in. The section only appears when something is waiting.
+
+Every Merge can **then delete the branch and its worktree** (ticked by default). An idle background session working there is stopped first; git's own checks keep a worktree with uncommitted changes, or a branch it doesn't count as merged, and the result says what was kept. When a task's agent says it left something for you (`left_for_human`), that becomes an action on your Now.
 
 ### Apply in background
 
@@ -286,7 +291,7 @@ The header shows the project's purpose under its name, and the gear next to it o
 - **Ready to merge**, when a branch is waiting (see below);
 - **Recently**: what happened in the project and its commits and pull requests, newest first (see below).
 
-**Recently** mixes the project's own events with what `git log` finds in each of its folders over the last 7 days (commits on any branch, so work an agent hasn't merged yet counts) and, where the folder has a GitHub remote and `gh` is signed in, its pull requests: merged, open and drafts. It's local and read-only. Pull requests are fetched in the background every 15 minutes, so the first visit to a project may show commits only. Its heading counts the commits and pull requests, and how many are new since you last looked; new commits are marked. A "look" lasts until you've been away for 30 minutes, so refreshing doesn't clear it. The Activity tab lists the commits among each day's events.
+**Recently** mixes the project's own events with what `git log` finds in each of its folders over the last 7 days (commits on any branch, so work an agent hasn't merged yet counts) and, where the folder has a GitHub remote and `gh` is signed in, its pull requests: merged, open and drafts. It's local and read-only. Pull requests are fetched in the background every 15 minutes, so the first visit to a project may show commits only. Its heading counts the commits and pull requests, and how many are new since you last looked; new commits are marked. A "look" lasts until you've been away for 30 minutes, so refreshing doesn't clear it. The History tab lists the commits among each day's events.
 
 **Priority** (in the project's settings, with the status) is hot, normal or background:
 
@@ -296,7 +301,7 @@ The header shows the project's purpose under its name, and the gear next to it o
 | Normal | As is | As usual |
 | Background | Its moves rank half as high | Never interrupt; they wait in Now |
 
-**Weekly report** (in each project's header; **Weekly report** on All projects for every project at once) covers the 7 days ending today, and **Previous week** steps back. For each project: what got done (tasks, bugs, actions, goals achieved), what was decided and the answer, what's blocked on you or overdue at the end of the week, how many hours agents waited on you and your median answer time, how much was filed, done per week over the last 4 weeks, and commits and merged pull requests. The same week always reads the same, so the link (`?end=YYYY-MM-DD`) is a permanent record. **Copy as Markdown** puts it on the clipboard; **Print** gives a clean page.
+**Weekly report** (in each project's header; **Weekly report** on All projects for every project at once) covers the 7 days ending today, and **Previous week** steps back. On All projects it starts with the week **at a glance**: every project's finished, slipped and waiting-on-you side by side. For each project: what got done (tasks, bugs, actions, goals achieved), what was decided and the answer, what's blocked on you or overdue at the end of the week, how many hours agents waited on you and your median answer time, how much was filed, done per week over the last 4 weeks, and commits and merged pull requests. The same week always reads the same, so the link (`?end=YYYY-MM-DD`) is a permanent record. **Copy as Markdown** puts it on the clipboard; **Print** gives a clean page.
 
 **Standing rules** (in the project's settings, under How agents work here) are answers you'd give every time, written down once: "Pick the cheapest reversible option without asking", "Use Postgres for anything new". Agents get them in the project brief and in `.claude/decisions/POLICY.md` in each of the project's folders, and follow a rule instead of filing a decision. Add one by hand, or with **Make this a standing rule** on an answered decision (it starts from your answer; edit it before saving). When you've accepted the agent's recommendation, or told it to use its judgment, on at least 80% of a project's recent decisions (5 or more in 60 days), the Overview points you to a suggested rule that lets agents go ahead when they're confident and the choice is easy to undo. **Retire** a rule and agents ask again. It's the one thing here that makes fewer questions reach you, rather than helping you answer them faster.
 
@@ -304,37 +309,36 @@ The header shows the project's purpose under its name, and the gear next to it o
 
 **Work** is one list of everything in the project, whoever holds it:
 
-- **Needs you:** your decisions, actions and reviews.
-- **Ready for an agent:** tasks and bugs nobody has claimed yet.
-- **In progress:** claimed tasks, and answers on their way to an agent.
+- **Ready for an agent:** tasks and bugs nobody has claimed yet, each with **Start**.
+- **In progress:** claimed tasks, and answers on their way to an agent, each with **Watch** for the session working on it.
 - **Waiting:** blocked on another item, or on someone outside.
 - **Done this week:** the latest five, with **Show all**.
 
+What waits on you is one line at the top that leads to Now, with its rows folded at the end (open while a filter is on); a decision there has its own **Accept**.
+
 Above the list, one row: **Filed** / **Due** sorts it, **Filter** narrows it by owner, status or label, and the **overdue**, **due soon** and **stuck** counts show just those items when you click one. Each filter in use shows as a chip; click it to drop that filter.
 
-Anywhere an open item is listed (Now, Work, Decisions, a project's Overview, Search), its **…** has **Cancel**, so you can close it without opening it. On Work, each open row's **…** also has the moves you rarely need: **Do this next**, **Move up** and **Move down**, and snooze (for your own items). Cancel closes an item without doing it, and you can undo it right after.
+Anywhere an open item is listed (Now, Work, Search), its **…** has **Cancel**, so you can close it without opening it. On Work, each open row's **…** also has the moves you rarely need: **Do this next**, **Move up** and **Move down**, and snooze (for your own items). Cancel closes an item without doing it, and you can undo it right after.
 
-Tick a row's box and a bar appears at the bottom of the list for every ticked row at once: snooze, reassign, set a due date, mark done or cancel.
+Tick a row's box and a bar appears at the bottom of the list for every ticked row at once: start agents on the ready ones, snooze, reassign, set a due date, mark done or cancel.
 
 A **Do it** row (an action of yours) has its own **Done**, so something you've already done closes without opening it, and you stay on Work. `e` does the same for the row you've picked with `j`/`k`. If the action has a check, it runs first; if it fails, the item opens with why, and **Mark done anyway**.
 
-**New work** on the Work tab is the one way to add something to a project (`a` jumps to it). It opens on who it's for and what; **More** has the detail, screenshots, goal, folder, due date, labels and starting a session. Pick who it's for:
+**New work** on the Work tab is the one way to add something to a project (`a` jumps to it). It opens on who it's for and what, with **Start an agent on it now** beside **Add**; **More** has the detail, screenshots, goal, folder, due date and labels. Adding shows a note that opens the new item. **New follow-up** on an item's page, and **Follow up** on a session's page or a Review row on Now, open it filled in from there. Pick who it's for:
 
 - **An agent:** a READY task in the repo's `INDEX.md`, so the next session (or `/decisions`) picks it up.
 - **A bug** (`b`, which also opens **More**): what's wrong, and optionally what happened, what you expected, how to reproduce it and how bad it is. It's a task for the project's agents, labelled bug.
 - **Me:** it lands on your Now.
 
-Any of them can go under one of the project's goals and have a due date. On All projects, New work asks which project first. For an agent's task or a bug, tick **Start a background session on it now** to have one start straight away, with the project's permission level.
+Any of them can go under one of the project's goals and have a due date. On All projects, New work asks which project first. For an agent's task or a bug, tick **Start an agent on it now** to have one start straight away, with the project's permission level.
 
 When a project has more than one folder (say a root folder and a `dashboard` subfolder), New work and the goal page's **Add a step** ask which **Folder** the work belongs in. It starts on the folder a session last worked in. Agents only see work through a folder's `.claude/decisions/INDEX.md`, so this decides which sessions find it. To move an item later, use **Move to folder** under **Manage** on its page, or `apo move <id> <folder>` (a path, or the folder's name). An item with no folder shows **No folder** on its page and "no folder chosen" in `apo pending --all`.
 
 If a folder is renamed or moved on disk, give apo its new path: **Moved or renamed it?** under **Folders** in the project's settings, or `apo repo-move <old path or name> <new path>`. Its items and sessions follow it, and a copy a session already registered at the new path is folded in. Until then nothing is written to the missing folder: Now lists it as a problem, and `apo projects` flags it.
 
-**Decisions** has what's waiting on you, each row with its own **Accept** (saying what you'd accept and how sure the agent is) or **Done** for an action, so you can answer without opening it; then the **decision log**: every answered decision with its question, the answer, when, and who answered. Filter it with `/`. It's how you avoid deciding something twice.
+**Agents** is one board, by stage: **Needs you**, **Running**, **Finished** (reply, follow up, merge its work, or stop it), the tasks **Queued** for an agent (each with **Start**), and what **Ended** recently. Each card names the task it works on, and a finished one has a **Reply…** box; the tiles at the top jump to their stage, and `j`/`k` walk the cards.
 
-**Agents** has the project's session cards with their checklists, and sessions that ended recently. To start a session, use New work on the Work tab.
-
-**Activity** is the project's event history, with repeats collapsed, and its commits among each day's events.
+**History** starts with the **decision log**: every answered decision with its question, the answer, when, and who answered. Filter it with `/`; it's how you avoid deciding something twice. Below it is the event history, with repeats collapsed, and the commits among each day's events.
 
 Also in the project's settings: **Rename**, **Merge into** another project (everything moves; this project's name becomes an alias of the other) and **Archive** (closes what's still open and hides the project; nothing is deleted).
 
@@ -380,7 +384,7 @@ You can plan a goal in Linear instead: create an issue and break it into sub-iss
 
 Turn it on per project, in the project's settings: **Goals from Linear → Turn on**. It's off by default, because a step from Linear can be work for an agent. It needs Linear connected in Settings, with sync on.
 
-- **Which Linear project:** the one with the same name as the apo project, which is where its agents' decisions already go (if it doesn't exist yet, create it in Linear). To use another one, choose **Choose another Linear project** in the same panel and pick from your team's projects. The import then starts again from that moment. Once found, the project is remembered, so renaming the project here doesn't lose it. apo remembers which Linear workspace you connected. Reconnecting to the same workspace, even after a disconnect, keeps everything. Connecting to a different workspace changes four things, since the old workspace's projects and issues don't exist there: every project forgets its Linear project and falls back to the one with its name in the new workspace; the import restarts from that moment, as turning the switch on does, so nothing older in the new workspace comes in; goals imported from the old workspace, and agents' requests already pushed there, are unlinked, so they stay here with their steps and answers but stop syncing (an unlinked request isn't pushed again); and each affected project's Activity says how many goals and requests were unlinked. The switch stays on or off as it was. Decisions still go to the Linear project with the project's current name.
+- **Which Linear project:** the one with the same name as the apo project, which is where its agents' decisions already go (if it doesn't exist yet, create it in Linear). To use another one, choose **Choose another Linear project** in the same panel and pick from your team's projects. The import then starts again from that moment. Once found, the project is remembered, so renaming the project here doesn't lose it. apo remembers which Linear workspace you connected. Reconnecting to the same workspace, even after a disconnect, keeps everything. Connecting to a different workspace changes four things, since the old workspace's projects and issues don't exist there: every project forgets its Linear project and falls back to the one with its name in the new workspace; the import restarts from that moment, as turning the switch on does, so nothing older in the new workspace comes in; goals imported from the old workspace, and agents' requests already pushed there, are unlinked, so they stay here with their steps and answers but stop syncing (an unlinked request isn't pushed again); and each affected project's History says how many goals and requests were unlinked. The switch stays on or off as it was. Decisions still go to the Linear project with the project's current name.
 - **Which issues:** only ones you created, with the Linear account apo connects as. Issues and sub-issues a teammate or an integration creates never come in, because an imported step can be work for an agent. apo also skips:
   - issues it filed itself (titled `[AI] …`);
   - issues that are already done or canceled;
@@ -425,9 +429,9 @@ Off until you turn them on: **Settings → Notifications → Turn on** (once per
 
 You get one reminder after 4 hours, then it only ranks. Handling a move clears its notification. Any tab of the dashboard can deliver them, even in the background.
 
-## Activity
+## History
 
-**Activity** (`g` then `a`; or a project's Activity tab) is the log: items filed, answered and applied, and sessions starting, waiting, erroring and ending. The same thing happening repeatedly is one line with a count (×7). **Include routine turns** adds every finished turn.
+**History** (`g` then `a`; or a project's History tab) is the decision log, then the event log: items filed, answered and applied, and sessions starting, waiting, erroring and ending. The same thing happening repeatedly is one line with a count (×7). **Include routine turns** adds every finished turn.
 
 ## The command palette
 
@@ -458,9 +462,9 @@ Press `?` on any page for this list.
 | Where | Keys |
 |---|---|
 | Anywhere | `Ctrl/⌘ K` or `:` palette · `/` search · `?` shortcuts · `Ctrl/⌘ ↵` send what you're typing |
-| Anywhere, `g` then… | `n` Now · `p` Projects · `o` Goals · `w` Work · `s` Agents · `d` Decisions · `a` Activity · `f` Search · `h` this guide · `,` Settings |
+| Anywhere, `g` then… | `n` Now · `p` Projects · `o` Goals · `w` Work · `s` Agents · `a` History · `f` Search · `h` this guide · `,` Settings |
 | Now | `j`/`k` move · `↵` open · `1`–`9` option · `y` accept · `e` done / reviewed · `a` answer · `s` snooze · `c` copy resume command · `r` apply updates · `t` 5-minute round · `b` accept in bulk |
-| A decision or action page | `1`–`9` option · `y` accept · `d` you decide · `e` done · `a` answer · `c` copy resume command |
+| A decision or action page | `1`–`9` option · `y` accept · `d` you decide · `e` done · `a` answer · `c` copy resume command · `n` next item (opened from Now) |
 | Lightning round | `↵` accept / done · `1`–`9` · `d` · `a` · `s` snooze · `n` skip · `Esc` leave |
 | All projects, Work and Search lists | `j`/`k` move · `↵` or `o` open · `p` pin (Projects) · `e` done (a Do it row on Work) |
 | Projects pages | `1`–`5` tabs · `[` / `]` step through All projects and each project · `a` add work (Work) · and for one project: `p` pin · `o` open in Now (Overview) · `b` new work is a bug (Work) |

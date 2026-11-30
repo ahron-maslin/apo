@@ -13,6 +13,12 @@
   ("review", "Review", "Finished — not looked at", "◆"),
 ] %}
 <main id="main-content" class="page page--narrow" data-now data-count="{{ count }}">
+  {% if project_chips %}
+  <nav class="now-projects" aria-label="Narrow Now to one project">
+    <a href="/"{% if not filter_project %} aria-current="true"{% endif %}>All</a>
+    {% for c in project_chips %}<a href="/?project={{ c.name | urlencode }}"{% if filter_project == c.name %} aria-current="true"{% endif %}>{{ c.name }} <span class="count-chip">{{ c.count }}</span></a>{% endfor %}
+  </nav>
+  {% endif %}
   <header class="page-header">
     <div>
       <h1>Now{% if filter_project %} <span class="filter-chip">{{ filter_project }} <a href="/" aria-label="Show every project">{{ icon("x") }}</a></span>{% endif %}</h1>

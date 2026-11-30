@@ -433,7 +433,7 @@
   // ? opens the shortcut list; g then a letter goes to a page.
   var pendingGo = 0;
   var GO = { n: "/", p: "/projects", o: "/projects#goals", w: "/projects/work", s: "/projects/agents",
-             d: "/projects/decisions", a: "/projects/activity",
+             a: "/projects/activity",
              f: "/search", h: "/guide", ",": "/settings" };
   document.addEventListener("keydown", function (event) {
     if (event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(document.activeElement)) return;

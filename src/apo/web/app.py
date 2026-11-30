@@ -649,9 +649,20 @@ def now(request: Request, project: str | None = None):
     return templates.TemplateResponse(
         request, "now.html",
         {"active_nav": "now", "q": queue, "count": _now_count(queue), "away": _away_digest(conn),
+         "project_chips": _now_project_chips(queue if project_id is None else db.now_queue(conn)),
          "filter_project": project_name, "bulk_count": len(db.bulk_accept_candidates(conn, project_id=project_id)),
          "court": db.court_metrics(conn)},
     )
+
+
+def _now_project_chips(queue: dict) -> list[dict]:
+    """Each project with something waiting on you, busiest first: Now narrowed to it is one click."""
+    counts: dict[str, int] = {}
+    for lane in ("problems", "your_move", "asks"):
+        for item in queue[lane]:
+            if item.get("project_name"):
+                counts[item["project_name"]] = counts.get(item["project_name"], 0) + 1
+    return [{"name": n, "count": c} for n, c in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0].lower()))]
 
 
 @app.post("/seen")
@@ -853,6 +864,7 @@ def all_projects_report(request: Request, end: str | None = None):
     projects = conn.execute("SELECT id FROM projects WHERE archived_at IS NULL ORDER BY name COLLATE NOCASE").fetchall()
     reports = [_project_report(conn, row["id"], start, stop) for row in projects]
     return templates.TemplateResponse(request, "report.html", {
+        "week": db.week_overview(conn, start, stop),
         "active_nav": "projects", "reports": reports, "start": start, "last": stop - timedelta(days=1), "end_day": end_day,
         "base": "/projects/report", "status_base": "/projects/status", "title": "All projects", "back": "/projects", **_report_nav(end_day),
         "markdown": "\n\n".join(r["markdown"] for r in reports),
@@ -860,27 +872,11 @@ def all_projects_report(request: Request, end: str | None = None):
 
 
 @app.get("/projects/week")
-def week_page(request: Request, week: str = "this", start: str | None = None, end: str | None = None):
-    """This week, last week, or a custom range (start and end are local dates, inclusive)."""
-    today = datetime.now().astimezone().date()
-    try:
-        if start or end:
-            first = date.fromisoformat(start) if start else date.fromisoformat(end) - timedelta(days=6)
-            last = date.fromisoformat(end) if end else today
-        else:
-            last = today - timedelta(days=7) if week == "last" else today
-            first = last - timedelta(days=6)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="start and end are dates, YYYY-MM-DD") from None
-    if first > last:
-        raise HTTPException(status_code=400, detail="start is after end")
-    local = lambda d: datetime.combine(d, datetime.min.time()).astimezone()  # noqa: E731
-    conn = db.get_connection()
-    overview = db.week_overview(conn, local(first), local(last + timedelta(days=1)))
-    return templates.TemplateResponse(request, "week.html", {
-        "active_nav": "projects", "week": overview, "first": first, "last": last,
-        "mode": "range" if start or end else ("last" if week == "last" else "this"),
-    })
+def week_moved(week: str = "this", end: str | None = None):
+    """This week is part of the weekly report now: the 7 days ending today, last week's end, or `end`."""
+    if not end and week == "last":
+        end = (datetime.now().astimezone().date() - timedelta(days=7)).isoformat()
+    return RedirectResponse("/projects/report" + (f"?end={end}" if end else ""))
 
 
 @app.get("/projects/{project_id}/report")
@@ -989,27 +985,9 @@ async def all_item_route(project: str = Form(...), title: str = Form(""), detail
     return response
 
 
-def _waiting_decisions(conn, work: dict) -> list[dict]:
-    """Decisions and actions waiting on you, with what a one-click answer needs."""
-    rows = []
-    for i in work["needs_you"]:
-        if i["kind"] not in ("decision", "action"):
-            continue
-        d = db.get_decision_request(conn, i["id"]) or {}
-        rows.append({**i, "recommendation": d.get("recommendation"), "confidence": d.get("confidence")})
-    return rows
-
-
 @app.get("/projects/decisions")
-def all_decisions_page(request: Request):
-    _mark_viewed()
-    conn = db.get_connection()
-    ctx = _all_context(conn, "decisions")
-    return templates.TemplateResponse(request, "all_decisions.html", {
-        **ctx,
-        "open_decisions": _waiting_decisions(conn, ctx["work"]),
-        "log": db.decision_log(conn, None),
-    })
+def all_decisions_moved():
+    return RedirectResponse("/projects/activity#decision-log")
 
 
 @app.get("/projects/agents")
@@ -1059,7 +1037,7 @@ def all_activity_page(request: Request, all: int = 0):
     for event in events:
         by_day.setdefault(_day_label(event["occurred_at"]), []).append(event)
     return templates.TemplateResponse(request, "all_activity.html", {
-        **_all_context(conn, "activity"), "show_all": bool(all),
+        **_all_context(conn, "activity"), "show_all": bool(all), "log": db.decision_log(conn, None),
         "by_day": {day: db.collapse_repeats(day_events) for day, day_events in by_day.items()},
     })
 
@@ -1352,15 +1330,8 @@ def _follow_up(conn, project_id: int, item_id: int | None, session_id: int | Non
 
 
 @app.get("/projects/{project_id}/decisions")
-def project_decisions_page(request: Request, project_id: int):
-    _mark_viewed()
-    conn = db.get_connection()
-    ctx = _project_context(conn, project_id, "decisions")
-    return templates.TemplateResponse(request, "project_decisions.html", {
-        **ctx,
-        "open_decisions": _waiting_decisions(conn, ctx["work"]),
-        "log": db.decision_log(conn, project_id),
-    })
+def project_decisions_moved(project_id: int):
+    return RedirectResponse(f"/projects/{project_id}/activity#decision-log")
 
 
 @app.get("/projects/{project_id}/agents")
@@ -1390,7 +1361,7 @@ def project_activity_page(request: Request, project_id: int, all: int = 0):
     for event in sorted([*events, *commits], key=lambda e: changelog.epoch(e["occurred_at"]), reverse=True):
         by_day.setdefault(_day_label(event["occurred_at"]), []).append(event)
     return templates.TemplateResponse(request, "project_activity.html", {
-        **ctx, "show_all": bool(all),
+        **ctx, "show_all": bool(all), "log": db.decision_log(conn, project_id),
         "by_day": {day: db.collapse_repeats(day_events) for day, day_events in by_day.items()},
     })
 
@@ -2028,8 +1999,8 @@ def api_palette():
     pages = [
         {"label": "Now", "href": "/"}, {"label": "Projects", "href": "/projects"},
         {"label": "Goals", "href": "/projects#goals"}, {"label": "Work", "href": "/projects/work"},
-        {"label": "Agents", "href": "/projects/agents"}, {"label": "Decisions", "href": "/projects/decisions"},
-        {"label": "Activity", "href": "/projects/activity"}, {"label": "This week", "href": "/projects/week"},
+        {"label": "Agents", "href": "/projects/agents"}, {"label": "History", "href": "/projects/activity"},
+        {"label": "Weekly report", "href": "/projects/report"},
         {"label": "Settings", "href": "/settings"}, {"label": "Search", "href": "/search"},
         {"label": "Guide", "href": "/guide"},
     ]
@@ -2504,7 +2475,7 @@ def test_integration(request: Request, provider: str):
 
 @app.get("/decisions")
 def decisions_moved(project: str | None = None):
-    return _moved_to_tab("decisions", project)
+    return _moved_to_tab("activity", project, "#decision-log")
 
 
 @app.get("/decisions/{decision_id}")
