@@ -389,11 +389,11 @@ def test_fleet_view_at_root_shows_sessions_grouped_by_project(db_path, tmp_path)
     assert "sess-1" in resp.text or "Running" in resp.text
 
 
-def test_fleet_view_shows_unregistered_sessions_bucket(db_path):
+def test_fleet_view_shows_a_session_in_no_project(db_path):
     """A session with no cwd at all (register_session can't auto-register a
-    repo for a path it doesn't have) is the one case that still lands in the
-    Unregistered bucket — a session whose cwd just doesn't match anything yet
-    gets auto-registered instead, see test_sessions.py."""
+    repo for a path it doesn't have) belongs to no project, and is still on the
+    board — a session whose cwd just doesn't match anything yet gets
+    auto-registered instead, see test_sessions.py."""
     from apo import db
 
     client = make_client(db_path)
@@ -403,7 +403,7 @@ def test_fleet_view_shows_unregistered_sessions_bucket(db_path):
     resp = client.get("/sessions")
 
     assert resp.status_code == 200
-    assert "Unregistered" in resp.text
+    assert 'data-session-id="sess-ghost"' in resp.text
 
 
 def test_fleet_view_links_blocked_session_to_its_blocker(db_path, tmp_path):
@@ -909,7 +909,7 @@ def test_fleet_view_shows_recently_ended_sessions_but_not_old_ones(db_path, tmp_
 
     resp = client.get("/sessions")
 
-    assert "Recently ended" in resp.text
+    assert 'id="stage-ended"' in resp.text
     assert "Shipped the export feature." in resp.text
     assert "Ancient work." not in resp.text
 
@@ -1201,7 +1201,7 @@ def test_decision_detail_links_back_to_its_project(db_path):
     assert f"/projects/{project['id']}/decisions" in resp.text
 
 
-def test_fleet_project_section_links_to_what_waits_on_you(db_path, tmp_path):
+def test_fleet_cards_name_their_project(db_path, tmp_path):
     from apo import db
 
     client = make_client(db_path)
@@ -1213,8 +1213,7 @@ def test_fleet_project_section_links_to_what_waits_on_you(db_path, tmp_path):
 
     resp = client.get("/sessions")
 
-    assert f'/projects/{project["id"]}/decisions' in resp.text
-    assert "1 waiting on you" in resp.text
+    assert re.search(r'<span class="badge badge--square tone-neutral session-project">acme</span>', resp.text)
 
 
 def test_header_has_a_single_search_entry_and_search_page_still_works(db_path):

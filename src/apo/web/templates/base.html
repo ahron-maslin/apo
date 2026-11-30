@@ -37,6 +37,10 @@
         {{ icon("zap") }}<span>Now</span>
         {% if badges.now %}<span class="nav-count" data-tone="accent" title="{{ badges.now }} thing{{ 's' if badges.now != 1 }} waiting on you" data-nav-count="now">{{ badges.now }}</span>{% endif %}
       </a>
+      <a href="/projects/agents" {% if active_nav == 'agents' %}aria-current="page"{% endif %}>
+        {{ icon("fleet") }}<span>Agents</span>
+        {% if badges.fleet %}<span class="nav-count" data-tone="warning" title="{{ badges.fleet }} session{{ 's' if badges.fleet != 1 }} waiting on you">{{ badges.fleet }}</span>{% endif %}
+      </a>
       <a href="/projects" {% if in_projects %}aria-current="page"{% endif %}>
         {{ icon("folder") }}<span>Projects</span>
       </a>

@@ -184,7 +184,7 @@ def test_the_projects_agents_tab_can_resume_what_ended_recently(client, acme):
     sid = _session(db.get_connection(), "s-1", folder, ended=True)
 
     html = client.get(f"/projects/{project['id']}/agents").text
-    ended = html[html.index("Ended recently"):]
+    ended = html[html.index('id="stage-ended"'):]
 
     assert f'href="/sessions/{sid}"' in ended
     form = _resume_form(ended, sid)

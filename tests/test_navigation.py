@@ -20,10 +20,10 @@ def _top_nav(html):
     return re.search(r'<nav class="app-nav".*?</nav>', html, re.S).group(0)
 
 
-def test_the_top_bar_is_now_projects_settings_with_search_in_the_header(client):
+def test_the_top_bar_is_now_agents_projects_settings_with_search_in_the_header(client):
     html = client.get("/settings").text
 
-    assert re.findall(r'<a href="([^"]+)"', _top_nav(html)) == ["/", "/projects", "/settings"]
+    assert re.findall(r'<a href="([^"]+)"', _top_nav(html)) == ["/", "/projects/agents", "/projects", "/settings"]
     assert re.search(r'<button[^>]*palette-trigger[^>]*data-palette-open', html)
 
 
@@ -32,7 +32,7 @@ def test_the_top_bar_is_now_projects_settings_with_search_in_the_header(client):
 def test_the_old_cross_project_pages_land_on_their_all_projects_tab(client, path, label):
     html = client.get(path).text
 
-    assert "Projects" in _top_nav(html).split('aria-current="page"')[1][:200]
+    assert ("Agents" if label == "Agents" else "Projects") in _top_nav(html).split('aria-current="page"')[1][:200]
     tabs = re.search(r'<nav class="project-tabs".*?</nav>', html, re.S).group(0)
     assert label in re.search(r'aria-current="page"[^>]*>(.*?)</a>', tabs, re.S).group(1)
 

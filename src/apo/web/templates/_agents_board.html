@@ -1,0 +1,65 @@
+{#
+  The Agents board: sessions by stage, then the tasks queued for an agent, then what
+  ended recently. Context: board (app._agents_board).
+#}
+{% from "_macros.html" import icon, ref, empty_state %}
+{% set show_project = board.show_project %}
+<div id="fleet-sections" data-keylist>
+  {% for key, title, hint, sessions in board.stages %}{% if sessions %}
+  <section class="fleet-project fleet-stage" id="stage-{{ key }}" data-project="__stage_{{ key }}__" aria-labelledby="stage-{{ key }}-heading">
+    <div class="section-head">
+      <h2 class="section-title" id="stage-{{ key }}-heading">{{ title }} <span class="count-chip">{{ sessions | length }}</span></h2>
+      <p class="hint">{{ hint }}</p>
+    </div>
+    <div class="fleet-grid">
+      {% for s in sessions %}{% include "_session_card.html" %}{% endfor %}
+    </div>
+  </section>
+  {% endif %}{% endfor %}
+
+  {% if board.queued %}
+  <section class="fleet-project fleet-stage" id="stage-queued" data-project="__stage_queued__" aria-labelledby="stage-queued-heading">
+    <div class="section-head">
+      <h2 class="section-title" id="stage-queued-heading">Queued <span class="count-chip">{{ board.queued | length }}</span></h2>
+      <p class="hint">Ready for an agent: start one now, or the next <code>/decisions</code> in its folder picks it up.</p>
+    </div>
+    <ul class="history-list surface">
+      {% for i in board.queued %}
+        <li class="history-item" data-keyitem>
+          <span class="badge tone-neutral state-badge">{{ "Started" if i.dispatched else "Ready" }}</span>
+          <div>
+            <a href="/decisions/{{ i.id }}">{{ ref(i.id) }}{{ i.title }}</a>
+            {% if show_project %}<span class="badge badge--square tone-neutral">{{ i.project_name }}</span>{% endif %}
+          </div>
+          {% if not i.dispatched %}
+            <form method="post" action="/decisions/{{ i.id }}/start" class="inline-form">
+              <input type="hidden" name="next" value="{{ request.url.path }}">
+              <button type="submit" class="btn btn--secondary btn--sm" aria-label="Start an agent on: {{ i.title }}">{{ icon("zap") }}Start</button>
+            </form>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if board.ended %}
+  <section class="fleet-project fleet-stage" id="stage-ended" data-project="__stage_ended__" aria-labelledby="stage-ended-heading">
+    <div class="section-head">
+      <h2 class="section-title" id="stage-ended-heading">Ended <span class="count-chip">{{ board.ended | length }}</span></h2>
+      <p class="hint">The last {{ board.ended_days }} days</p>
+    </div>
+    <div class="fleet-grid">
+      {% for s in board.ended %}{% include "_session_card.html" %}{% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if not board.any %}
+    <div class="empty">
+    {% call empty_state("fleet", "No sessions here yet") %}
+      <p>Sessions show up once <code>apo init</code>'s hooks are installed and a Claude Code session starts in a project's folder.</p>
+    {% endcall %}
+    </div>
+  {% endif %}
+</div>

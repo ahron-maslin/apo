@@ -104,6 +104,7 @@
           <button type="submit" class="btn btn--secondary btn--sm" data-key-done aria-label="Done: {{ i.title }}">{{ icon("check") }}Done</button>
         </form>
       {% endif %}
+      {% if i.session_id %}<a class="btn btn--ghost btn--sm" href="/sessions/{{ i.session_id }}" aria-label="Watch the session on: {{ i.title }}">{{ icon("terminal") }}Watch</a>{% endif %}
       {% if i.kind == "task" and i.state == "Ready" and not i.dispatched %}
         <form method="post" action="/decisions/{{ i.id }}/start" class="inline-form">
           <input type="hidden" name="next" value="{{ next }}">

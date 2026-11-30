@@ -1563,3 +1563,9 @@ form.settings-body { padding: 0; margin: 0; }
 .reply-box > summary { font-size: var(--fs-sm); color: var(--text-2); cursor: pointer; }
 .reply-box form { margin-top: var(--s-2); padding: 0; }
 .reply-box-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
+a.stat { color: inherit; text-decoration: none; }
+a.stat:hover { background: var(--surface-2); }
+.fleet-stage + .fleet-stage { margin-top: var(--s-6); }
+.session-working { margin: var(--s-1) 0 0; font-size: var(--fs-sm); }
+.session-project { align-self: flex-start; }
+.session-card.is-key-selected { outline: 2px solid var(--accent); outline-offset: 2px; }

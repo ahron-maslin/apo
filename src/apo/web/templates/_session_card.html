@@ -1,6 +1,6 @@
 {% set card_back = request.url.path if request is defined else "" %}
 {% from "_macros.html" import icon, ref %}
-<article class="session-card status-{{ s.display_status }}" id="session-card-{{ s.id }}" data-session-id="{{ s.claude_session_id }}"
+<article class="session-card status-{{ s.display_status }}" id="session-card-{{ s.id }}" data-keyitem data-session-id="{{ s.claude_session_id }}"
          data-status="{{ s.display_status }}" title="{{ s.repository_name or s.cwd or '' }} — last seen {{ s.last_seen_human }}">
   <div class="session-card-top">
     <span class="badge status-pill status-{{ s.display_status }}"><span class="dot"></span><span class="status-text">{{ s.status_label }}</span></span>
@@ -9,6 +9,8 @@
     <span class="badge tone-neutral context-size" title="Context its next turn sends the model again"{% if not s.context_label %} hidden{% endif %}>{{ s.context_label or "" }}</span>
     <a class="session-details-link" href="/sessions/{{ s.id }}">Details {{ icon("arrow-right") }}</a>
   </div>
+  {% if show_project and s.project_name %}<span class="badge badge--square tone-neutral session-project">{{ s.project_name }}</span>{% endif %}
+  {% if s.working_on %}<p class="session-working">Working on <a href="/decisions/{{ s.working_on.id }}">{{ ref(s.working_on.id) }}{{ s.working_on.title }}</a></p>{% endif %}
   <h3 class="session-title"{% if not s.title %} hidden{% endif %}>{{ s.title or "" }}</h3>
   {% if s.verdict_reason %}<p class="verdict-reason muted">{{ s.verdict_reason }}</p>{% endif %}
   {% if s.parent %}<p class="session-family muted">Started by <a href="/sessions/{{ s.parent.id }}">{{ s.parent.title or s.parent.claude_session_id[:8] }}</a></p>{% endif %}

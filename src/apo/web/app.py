@@ -411,15 +411,6 @@ def _asset(name: str) -> str:
     return f"/static/{name}?v={cached[1]}"
 
 
-def _waiting_by_project(conn) -> dict[str, int]:
-    """Decisions and actions waiting on you in each project: what its Decisions tab counts."""
-    counts: dict[str, int] = {}
-    for i in db.project_work(conn, None)["needs_you"]:
-        if i["kind"] in ("decision", "action"):
-            counts[i["project_name"]] = counts.get(i["project_name"], 0) + 1
-    return counts
-
-
 def _visible_sessions(conn, **kwargs) -> list[dict]:
     return [s for s in db.list_sessions(conn, **kwargs) if not s["ghost"]]
 
@@ -1025,7 +1016,38 @@ def all_decisions_page(request: Request):
 def all_agents_page(request: Request):
     _mark_viewed()
     conn = db.get_connection()
-    return templates.TemplateResponse(request, "all_agents.html", {**_all_context(conn, "agents"), **_fleet_context(conn)})
+    return templates.TemplateResponse(request, "all_agents.html", {
+        **_all_context(conn, "agents"), "board": _agents_board(conn, None), "stale_minutes": db.STALE_MINUTES,
+        "active_nav": "agents"})
+
+
+AGENT_STAGES = (("needs_you", "Needs you", "Stopped on you: a decision, an action, a permission or a question"),
+                ("running", "Running", "In the middle of a turn"),
+                ("finished", "Finished", "Turn done: reply, follow up, merge its work, or stop it"))
+
+
+def _agents_board(conn, project_id: int | None) -> dict:
+    """Sessions by stage, the tasks queued for an agent, and what ended recently, across
+    projects or for one."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=RECENTLY_ENDED_DAYS)).isoformat()
+    shown = [s for s in _visible_sessions(conn, ended_since=cutoff) if project_id is None or s["project_id"] == project_id]
+    sessions = _enrich_sessions(shown)
+    live = [s for s in sessions if s["status"] != "ended"]
+    ended = [s for s in sessions if s["status"] == "ended"][:RECENTLY_ENDED_LIMIT]
+    checklists = db.list_checklist_items_for_sessions(conn, [s["id"] for s in live + ended])
+    working = db.items_for_sessions(conn, live + ended)
+    for s in live + ended:
+        s["checklist"] = checklists[s["id"]]
+        s["checklist_done"] = sum(1 for i in s["checklist"] if i["status"] == "done")
+        s["working_on"] = working.get(s["claude_session_id"])
+    stages: dict[str, list] = {key: [] for key, _, _ in AGENT_STAGES}
+    for s in live:
+        stages["needs_you" if s["needs_you"] else "running" if s["display_status"] == "running" else "finished"].append(s)
+    stages["needs_you"].sort(key=lambda s: s.get("waiting_since") or s["last_seen_at"])
+    queued = db.project_work(conn, project_id)["ready"]
+    return {"stages": [(key, title, hint, stages[key]) for key, title, hint in AGENT_STAGES],
+            "queued": queued, "ended": ended, "ended_days": RECENTLY_ENDED_DAYS, "show_project": project_id is None,
+            "any": bool(live or ended or queued)}
 
 
 @app.get("/projects/activity")
@@ -1346,15 +1368,10 @@ def project_agents_page(request: Request, project_id: int):
     _mark_viewed()
     conn = db.get_connection()
     cutoff = (datetime.now(timezone.utc) - timedelta(days=RECENTLY_ENDED_DAYS)).isoformat()
-    mine = [s for s in _visible_sessions(conn, ended_since=cutoff) if s["project_id"] == project_id]
-    sessions = _enrich_sessions([s for s in mine if s["status"] != "ended"])
-    checklists = db.list_checklist_items_for_sessions(conn, [s["id"] for s in sessions])
-    for s in sessions:
-        s["checklist"] = checklists[s["id"]]
-        s["checklist_done"] = sum(1 for i in s["checklist"] if i["status"] == "done")
+    board = _agents_board(conn, project_id)
     return templates.TemplateResponse(request, "project_agents.html", {
-        **_project_context(conn, project_id, "agents"), "sessions": sessions,
-        "ended": _enrich_sessions([s for s in mine if s["status"] == "ended"])[:RECENTLY_ENDED_LIMIT],
+        **_project_context(conn, project_id, "agents"), "board": board, "active_nav": "agents",
+        "sessions": [s for _, _, _, group in board["stages"] for s in group], "ended": board["ended"],
     })
 
 
@@ -2172,45 +2189,6 @@ def _safe_next(target: str | None, default: str) -> str:
     return target if target and target.startswith("/") and not target.startswith("//") else default
 
 
-def _fleet_context(conn) -> dict:
-    """Every session, grouped by project, for the Agents tab."""
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=RECENTLY_ENDED_DAYS)).isoformat()
-    all_sessions = _enrich_sessions(_visible_sessions(conn, ended_since=cutoff))
-    sessions = [s for s in all_sessions if s["status"] != "ended"]
-    recently_ended = [s for s in all_sessions if s["status"] == "ended"][:RECENTLY_ENDED_LIMIT]
-    checklists = db.list_checklist_items_for_sessions(conn, [s["id"] for s in sessions + recently_ended])
-    for s in sessions + recently_ended:
-        items = checklists[s["id"]]
-        s["checklist"] = items
-        s["checklist_done"] = sum(1 for i in items if i["status"] == "done")
-
-    sessions_by_project: dict[str, list] = {}
-    unregistered_sessions: list = []
-    for s in sorted(sessions, key=lambda s: (s["project_name"] or "", s["last_seen_at"]), reverse=True):
-        if s["project_name"]:
-            sessions_by_project.setdefault(s["project_name"], []).append(s)
-        else:
-            unregistered_sessions.append(s)
-    # Restore ascending project-name order (the reverse sort above was only to get
-    # last_seen_at descending within each group) and put sessions waiting on the
-    # human first within each project, mirroring INDEX.md's actionable-rows-first
-    # convention.
-    sessions_by_project = {
-        name: sorted(group, key=lambda s: 0 if s["needs_you"] else 1)
-        for name, group in sorted(sessions_by_project.items(), key=lambda kv: kv[0].lower())
-    }
-
-    return {
-        "open_counts": _waiting_by_project(conn),
-        "project_ids": {r["name"]: r["id"] for r in conn.execute("SELECT id, name FROM projects")},
-        "sessions_by_project": sessions_by_project,
-        "unregistered_sessions": unregistered_sessions,
-        "recently_ended": recently_ended,
-        "recently_ended_days": RECENTLY_ENDED_DAYS,
-        "stale_minutes": db.STALE_MINUTES,
-    }
-
-
 @app.get("/sessions")
 def sessions_moved():
     return RedirectResponse("/projects/agents")
@@ -2274,7 +2252,7 @@ def session_page(request: Request, session_id: int):
     session["checklist_done"] = sum(1 for i in session["checklist"] if i["status"] == "done")
     session["terminal_command"] = _profiled(session["terminal_command"], session["claude_session_id"])
     return templates.TemplateResponse(request, "session.html", {
-        "active_nav": "projects", "s": session, "conversation": _conversation(session),
+        "active_nav": "agents", "s": session, "conversation": _conversation(session),
         "plan": db.continue_plan(session), "links": db.session_connections(conn, session),
         "branch": _session_branch(conn, session),
     })

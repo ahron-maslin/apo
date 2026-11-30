@@ -1599,7 +1599,10 @@ def project_work(conn: sqlite3.Connection, project_id: int | None) -> dict:
                                           "since": d.get("answered_at")})
         elif status == "in_progress":
             since = d.get("claimed_at") or d["created_at"]
+            session = conn.execute("SELECT id FROM sessions WHERE claude_session_id = ?",
+                                   (d.get("claimed_by_session_id"),)).fetchone()
             groups["in_progress"].append({**item, "state": "Claimed", "since": since,
+                                          "session_id": session["id"] if session else None,
                                           "stuck": stuck_info(since, "claimed with no activity")})
         elif open_blockers(conn, d["id"]):
             groups["waiting"].append({**item, "state": "Waits on " + ", ".join(f"#{b}" for b in open_blockers(conn, d["id"]))})
@@ -1608,7 +1611,9 @@ def project_work(conn: sqlite3.Connection, project_id: int | None) -> dict:
             target = "needs_you" if due else "waiting"
             groups[target].append({**item, "state": "Check on it" if due else f"Waiting on {d.get('waiting_on') or 'someone else'}"})
         elif owner == "agent":
-            groups["ready"].append({**item, "state": "Ready", "dispatched": dispatch_in_flight(conn, d), "stuck": stuck_info(
+            dispatched = dispatched_session(conn, d) if d.get("dispatch_agent_id") else None
+            groups["ready"].append({**item, "state": "Ready", "dispatched": dispatch_in_flight(conn, d),
+                                    "session_id": dispatched["id"] if dispatched else None, "stuck": stuck_info(
                 d["created_at"], "ready, but no agent has picked it up")})
         else:
             state = {"decision": "Decide", "action": "Do it", "review": "Review"}.get(d["kind"], "Yours")
@@ -4980,6 +4985,26 @@ def session_terminal_command(s: dict) -> str:
     if s.get("status") != "ended" and s.get("agent_kind") == "background" and s.get("agent_id"):
         return f"claude attach {shlex.quote(s['agent_id'])}"
     return session_resume_command(s) or f"claude --resume {shlex.quote(s['claude_session_id'])}"
+
+
+def items_for_sessions(conn: sqlite3.Connection, sessions: list[dict]) -> dict[str, dict]:
+    """The task each session works on (claimed, or was started on in the background), by
+    claude session id; the latest one when there were several."""
+    claude_ids = [s["claude_session_id"] for s in sessions]
+    by_agent = {s["agent_id"]: s["claude_session_id"] for s in sessions if s.get("agent_id")}
+    if not claude_ids:
+        return {}
+    marks = ", ".join("?" * len(claude_ids))
+    agent_marks = ", ".join("?" * len(by_agent)) or "NULL"
+    found: dict[str, dict] = {}
+    for row in conn.execute(
+        "SELECT id, title, status, claimed_by_session_id, dispatch_agent_id FROM decision_requests "
+        f"WHERE claimed_by_session_id IN ({marks}) OR dispatch_agent_id IN ({agent_marks}) "
+        "ORDER BY COALESCE(claimed_at, dispatched_at, created_at)", (*claude_ids, *by_agent)):
+        owner = row["claimed_by_session_id"] if row["claimed_by_session_id"] in claude_ids else by_agent.get(row["dispatch_agent_id"])
+        if owner:
+            found[owner] = {"id": row["id"], "title": row["title"], "status": row["status"]}
+    return found
 
 
 def item_connections(conn: sqlite3.Connection, item: dict) -> dict:
