@@ -407,6 +407,33 @@ def test_the_palette_saves_the_page_as_a_view(server, tmp_path):
         ("Mine first", "/projects/work", "owner=me")]
 
 
+def _ctrl(js, key, code):
+    """Sends Ctrl+key as a browser reports it; True when the page took it from the browser."""
+    return js("!document.body.dispatchEvent(new KeyboardEvent('keydown', "
+              f"{{key: {json.dumps(key)}, code: {json.dumps(code)}, ctrlKey: true, bubbles: true, cancelable: true}}))")
+
+
+def test_ctrl_k_opens_the_palette_with_a_hebrew_keyboard_layout(server, tmp_path):
+    """With Hebrew active, Firefox reports the K key as "ל" even with Ctrl held, so the
+    palette ignored it and Firefox's own Ctrl+K, its search bar, ran instead."""
+    async def act(js):
+        taken = await _ctrl(js, "ל", "KeyK")
+        await asyncio.sleep(0.3)
+        return taken, await js("document.querySelector('[data-palette]').open")
+
+    assert _in_browser(f"{server}/projects/work", "[data-palette-input]", act) == (True, True)
+
+
+def test_another_latin_letter_on_the_k_key_stays_the_browsers(server, tmp_path):
+    """Dvorak types t on the K key: Ctrl there is the browser's Ctrl+T, not the palette."""
+    async def act(js):
+        taken = await _ctrl(js, "t", "KeyK")
+        await asyncio.sleep(0.3)
+        return taken, await js("document.querySelector('[data-palette]').open")
+
+    assert _in_browser(f"{server}/projects/work", "[data-palette-input]", act) == (False, False)
+
+
 def test_a_link_to_an_items_notes_opens_them(server, tmp_path):
     conn = db.get_connection()
     item = db.create_decision_request(conn, project_id=_project(conn, tmp_path)["id"], title="Pick a queue", question="?")
