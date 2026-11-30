@@ -1,6 +1,7 @@
 """Finished work lands without hunting for it: Now lists branches waiting to be merged
 across projects, project rows count them, merging can clean up after itself, and what
 an agent left for you becomes one of your items."""
+import os
 import re
 import subprocess
 
@@ -98,6 +99,84 @@ def test_clean_up_leaves_a_worktree_with_changes_alone(repo):
 
     assert worktree.exists() and "checkout-flow" in _git(repo, "branch", "--list")
     assert result["error"]
+
+
+def _start_time(pid):
+    return open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[19]
+
+
+def _ended_pid():
+    proc = subprocess.Popen(["true"])
+    proc.wait()
+    return proc.pid
+
+
+def _merged_and_locked(repo, reason):
+    worktree = _branch(repo, "checkout-flow")
+    assert changelog.merge_branch(str(repo), "checkout-flow")["ok"]
+    _git(repo, "worktree", "lock", "--reason", reason, str(worktree))
+    return worktree
+
+
+def test_clean_up_removes_a_worktree_whose_claude_session_has_ended(repo):
+    worktree = _merged_and_locked(repo, f"claude agent agent-1 (pid {_ended_pid()} start 1)")
+
+    result = changelog.clean_up_branch(str(repo), "checkout-flow")
+
+    assert result["error"] is None and not worktree.exists()
+    assert "checkout-flow" not in _git(repo, "branch", "--list")
+
+
+def test_clean_up_keeps_a_worktree_a_live_claude_session_holds(repo):
+    worktree = _merged_and_locked(repo, f"claude agent agent-1 (pid {os.getpid()} start {_start_time(os.getpid())})")
+
+    result = changelog.clean_up_branch(str(repo), "checkout-flow")
+
+    assert worktree.exists() and "checkout-flow" in _git(repo, "branch", "--list")
+    assert "Claude Code session" in result["error"] and "fatal" not in result["error"]
+
+
+def test_clean_up_removes_a_live_sessions_worktree_once_its_work_is_finished(repo):
+    worktree = _merged_and_locked(repo, f"claude agent agent-1 (pid {os.getpid()} start {_start_time(os.getpid())})")
+
+    result = changelog.clean_up_branch(str(repo), "checkout-flow", finished=True)
+
+    assert result["error"] is None and not worktree.exists()
+    assert "checkout-flow" not in _git(repo, "branch", "--list")
+
+
+def test_finished_work_with_changes_left_in_its_worktree_stays_locked(repo):
+    reason = f"claude agent agent-1 (pid {os.getpid()} start {_start_time(os.getpid())})"
+    worktree = _merged_and_locked(repo, reason)
+    (worktree / "scratch.txt").write_text("not committed\n")
+
+    result = changelog.clean_up_branch(str(repo), "checkout-flow", finished=True)
+
+    assert worktree.exists() and result["error"]
+    assert f"locked {reason}" in _git(repo, "worktree", "list", "--porcelain")
+
+
+def test_clean_up_keeps_a_worktree_locked_for_another_reason(repo):
+    worktree = _merged_and_locked(repo, "on a USB drive")
+
+    result = changelog.clean_up_branch(str(repo), "checkout-flow", finished=True)
+
+    assert worktree.exists()
+    assert "on a USB drive" in result["error"] and "fatal" not in result["error"]
+
+
+def test_merging_an_items_finished_work_cleans_up_a_worktree_its_agent_still_holds(client, acme, repo):
+    worktree = _branch(repo, "checkout-flow")
+    _git(repo, "worktree", "lock", "--reason",
+         f"claude agent agent-1 (pid {os.getpid()} start {_start_time(os.getpid())})", str(worktree))
+    conn = db.get_connection()
+    task = db.create_task(conn, project_id=acme["id"], title="Build the checkout flow")
+    db.complete_task(conn, task, note="Built it", branch="checkout-flow")
+
+    resp = client.post(f"/decisions/{task}/merge", data={"clean_up": "1"}, follow_redirects=False)
+
+    assert resp.status_code == 303 and "merged=" in resp.headers["location"]
+    assert not worktree.exists() and "checkout-flow" not in _git(repo, "branch", "--list")
 
 
 def test_what_an_agent_left_for_you_becomes_your_item(db_path, acme):

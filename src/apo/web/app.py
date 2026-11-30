@@ -1193,14 +1193,15 @@ async def merge_branch_route(project_id: int, repository: int = Form(...), branc
     item = db.items_by_branch(conn, project_id, [branch]).get(branch)
     _record_merge(conn, project_id, item["id"] if item else None, result)
     if result["ok"] and clean_up:
-        result["cleaned"] = await _clean_up_after_merge(conn, folder["local_path"], branch)
+        result["cleaned"] = await _clean_up_after_merge(conn, folder["local_path"], branch, finished=item is not None)
     _landing_cache.pop(project_id, None)
     return _merged_redirect(_safe_next(next, f"/projects/{project_id}#ready-to-merge"), result)
 
 
-async def _clean_up_after_merge(conn, path: str, branch: str) -> str:
+async def _clean_up_after_merge(conn, path: str, branch: str, finished: bool = False) -> str:
     """Stop the idle background sessions in the branch's worktree, then remove the worktree
-    and delete the branch. Anything else still running there keeps it all in place."""
+    and delete the branch. Anything else still running there keeps it all in place, and so
+    does a Claude Code session's lock on it unless the item's work is finished."""
     where = next((w["path"] for w in changelog.worktrees(path) if w["branch"] == branch), None)
     if where:
         inside = [s for s in db.list_sessions(conn) if s.get("cwd") and _path_under(s["cwd"], where)]
@@ -1214,7 +1215,7 @@ async def _clean_up_after_merge(conn, path: str, branch: str) -> str:
                     s["stopped"] = True
         if any(not s.get("stopped") for s in inside):
             return f"Kept {branch} and its worktree: a session is still open there."
-    outcome = changelog.clean_up_branch(path, branch)
+    outcome = changelog.clean_up_branch(path, branch, finished=finished)
     if outcome["error"]:
         return outcome["error"]
     return f"Deleted {branch}" + (" and removed its worktree" if outcome["worktree_removed"] else "") + "."
@@ -1240,7 +1241,8 @@ async def merge_item_branch(decision_id: int, clean_up: str | None = Form(None))
     result = changelog.merge_branch(repository["local_path"], merge["branch"])
     _record_merge(conn, item["project_id"], decision_id, result)
     if result["ok"] and clean_up:
-        result["cleaned"] = await _clean_up_after_merge(conn, repository["local_path"], merge["branch"])
+        result["cleaned"] = await _clean_up_after_merge(conn, repository["local_path"], merge["branch"],
+                                                        finished=item["status"] == "resolved")
     _landing_cache.pop(item["project_id"], None)
     return _merged_redirect(back, result)
 

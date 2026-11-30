@@ -4,6 +4,7 @@ requests need the network, so they're fetched in the background and pages only e
 read the cache."""
 import json
 import os
+import re
 import shlex
 import subprocess
 import tempfile
@@ -117,9 +118,11 @@ def worktrees(path: str) -> list[dict]:
     found: list[dict] = []
     for line in out.stdout.splitlines():
         if line.startswith("worktree "):
-            found.append({"path": line[len("worktree "):], "branch": None})
+            found.append({"path": line[len("worktree "):], "branch": None, "locked": None})
         elif line.startswith("branch refs/heads/") and found:
             found[-1]["branch"] = line[len("branch refs/heads/"):]
+        elif (line == "locked" or line.startswith("locked ")) and found:
+            found[-1]["locked"] = line[len("locked "):] or "locked"
     return found
 
 
@@ -356,21 +359,63 @@ def merge_branch(path: str, branch: str) -> dict:
             _git(path, "worktree", "prune")
 
 
-def clean_up_branch(path: str, branch: str) -> dict:
+_CLAUDE_LOCK = re.compile(r"claude agent \S+ \(pid (\d+)(?: start (\d+))?\)")
+
+
+def _process_alive(pid: int, start: str | None) -> bool:
+    """Whether pid is still the process that took the lock: start is its start time in
+    /proc/<pid>/stat, so a pid the system has since handed to another process counts as ended."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    if not start:
+        return True
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    except (OSError, IndexError):
+        return True
+    return len(fields) > 19 and fields[19] == start
+
+
+def _lock_in_the_way(lock: str, finished: bool) -> str | None:
+    """Why a locked worktree stays, or None when its lock can be lifted: Claude Code locks
+    a subagent's worktree for as long as the session that started it runs."""
+    claude = _CLAUDE_LOCK.search(lock)
+    if not claude:
+        return f"it's locked ({lock})"
+    if finished or not _process_alive(int(claude.group(1)), claude.group(2)):
+        return None
+    return "a Claude Code session still holds it"
+
+
+def clean_up_branch(path: str, branch: str, finished: bool = False) -> dict:
     """After a merge: remove the added worktree the branch is checked out in, then delete
     the branch, with git's own safety: a worktree with changes or untracked files stays,
     and so does a branch git doesn't count as merged. The repository's own folder is never
-    removed."""
+    removed. finished says the item's work is done, so a live Claude session's lock on the
+    worktree no longer keeps it."""
     result = {"worktree": None, "worktree_removed": False, "branch_deleted": False, "error": None}
     trees = worktrees(path)
     main = trees[0]["path"] if trees else None
-    where = next((w["path"] for w in trees if w["branch"] == branch), None)
+    tree = next((w for w in trees if w["branch"] == branch), None)
+    where = tree["path"] if tree else None
     if where and where == main:
         return {**result, "error": f"{branch} is checked out in the repository's own folder, so it was kept."}
     if where:
         result["worktree"] = where
+        lock = tree.get("locked")
+        if lock:
+            why = _lock_in_the_way(lock, finished)
+            if why:
+                return {**result, "error": f"Kept {branch} and its worktree: {why}."}
+            _git(path, "worktree", "unlock", where)
         out = _git(path, "worktree", "remove", where)
         if not out or out.returncode != 0:
+            if lock:
+                _git(path, "worktree", "lock", "--reason", lock, where)
             reason = (out.stderr.strip() if out else "") or "git failed"
             return {**result, "error": f"Kept the worktree {_home(where)}: {reason}"}
         result["worktree_removed"] = True
