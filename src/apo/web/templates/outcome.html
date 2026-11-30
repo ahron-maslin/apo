@@ -67,6 +67,12 @@
           {% endif %}
           {% if not s.done and s.status != "cancelled" %}
             <div class="step-actions">
+              {% if s.owner == "agent" and s.status == "open" and not s.blocked_by %}
+                <form method="post" action="/decisions/{{ s.id }}/start" class="inline-form">
+                  <input type="hidden" name="next" value="{{ here }}">
+                  <button type="submit" class="btn btn--secondary btn--sm">{{ icon("zap") }}Start an agent</button>
+                </form>
+              {% endif %}
               {% if s.owner in ("me", "external") %}
                 <form method="post" action="/items/{{ s.id }}/done" class="inline-form">
                   <input type="hidden" name="next" value="{{ here }}">

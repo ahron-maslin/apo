@@ -12,46 +12,12 @@
     {{ bulk_bar(request) }}
   </div>
 
-  <aside class="detail-aside project-aside">
+  <aside class="detail-aside project-aside" id="new-work">
     {% if projects %}
       <section class="surface aside-panel">
         <h2>New work</h2>
-        <form method="post" action="/projects/items" class="form-stack new-work">
-          <label class="field-label" for="item-project">Project</label>
-          <select id="item-project" class="input" name="project" required>
-            {%- for d in destinations %}
-              {%- if d.folders %}
-            <optgroup label="{{ d.name }}">
-              {%- for f in d.folders %}<option value="{{ f.value }}" title="{{ f.local_path | home }}">{{ d.name }} / {{ f.label }}</option>{% endfor %}
-            </optgroup>
-              {%- else %}
-            <option value="{{ d.value }}">{{ d.name }}</option>
-              {%- endif %}
-            {%- endfor %}
-          </select>
-          <fieldset class="kind-picker">
-            <legend class="field-label">For</legend>
-            <label><input type="radio" name="kind" value="task" checked> An agent</label>
-            <label data-hotkey="b" title="Bug (b)"><input type="radio" name="kind" value="bug"> A bug</label>
-            <label><input type="radio" name="kind" value="me"> Me</label>
-          </fieldset>
-          <label class="field-label" for="item-title">What</label>
-          <input id="item-title" class="input" name="title" required placeholder="Add rate limiting to the API" data-hotkey="a" autocomplete="off">
-          <details class="new-work-more disclosure">
-            <summary>{{ icon("chevron-right", cls="chev") }}<span class="not-bug">More: detail, due, labels</span><span class="bug-only">What happened, due, labels</span></summary>
-            <div class="form-stack new-work-more-body">
-              <label class="field-label" for="item-detail"><span class="not-bug">Detail</span><span class="bug-only">What happened</span> (optional)</label>
-              <textarea id="item-detail" class="textarea" name="detail" rows="2" data-submit-shortcut></textarea>
-              <label class="field-label" for="item-due">Due (optional)</label>
-              <input id="item-due" class="input" type="date" name="due_on">
-              <label class="field-label" for="item-labels">Labels (optional, comma-separated)</label>
-              <input id="item-labels" class="input" name="labels" placeholder="api, billing" autocomplete="off">
-            </div>
-          </details>
-          <p class="field-hint not-me">It becomes READY in the project's <code>INDEX.md</code> for the next session.</p>
-          <p class="field-hint me-only">It goes on your Now.</p>
-          <div><button type="submit" class="btn btn--primary btn--sm">Add <kbd aria-hidden="true">a</kbd></button></div>
-        </form>
+        {% set nw_action = "/projects/items" %}{% set nw_destinations = destinations %}
+        {% include "_new_work.html" %}
       </section>
     {% endif %}
   </aside>

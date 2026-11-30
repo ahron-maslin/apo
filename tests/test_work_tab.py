@@ -105,9 +105,10 @@ def test_new_work_is_folded_to_what_you_need(client, acme):
     form = form[:form.index("</form>")]
     more = re.search(r'<details class="[^"]*new-work-more[^"]*".*?</details>', form, re.S).group(0)
 
-    for field in ('id="work-detail"', 'id="work-due"', 'id="work-labels"', 'name="run_now"'):
+    for field in ('id="work-detail"', 'id="work-due"', 'id="work-labels"'):
         assert field in more, field
-    assert 'id="work-title"' not in more and 'name="kind"' not in more
+    assert 'id="work-title"' not in more and 'name="kind"' not in more and 'name="run_now"' not in more
+    assert 'name="run_now"' in form
 
 
 def test_all_projects_uses_the_same_new_work_with_a_project_picker(client, acme):

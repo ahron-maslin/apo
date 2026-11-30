@@ -922,7 +922,8 @@ def _destinations(conn) -> list[dict]:
 
 @app.post("/projects/items")
 async def all_item_route(project: str = Form(...), title: str = Form(""), detail: str = Form(""),
-                         kind: str = Form(""), owner: str = Form("agent"), labels: str = Form(""), due_on: str = Form("")):
+                         kind: str = Form(""), owner: str = Form("agent"), labels: str = Form(""), due_on: str = Form(""),
+                         run_now: str | None = Form(None)):
     """The project picker's value is "project" or "project:folder". kind is task, bug or
     me; owner is the older form's agent/me."""
     project_part, _, repository = project.partition(":")
@@ -930,7 +931,8 @@ async def all_item_route(project: str = Form(...), title: str = Form(""), detail
         raise HTTPException(status_code=400, detail="Pick a project")
     project = int(project_part)
     kind = kind if kind in ("task", "bug", "me") else ("me" if owner == "me" else "task")
-    response = await _add_work(project, kind, title, repository, detail=detail, labels=labels, due_on=due_on or None)
+    response = await _add_work(project, kind, title, repository, run_now == "1", detail=detail, labels=labels,
+                               due_on=due_on or None)
     if response.headers.get("location", "").startswith(f"/projects/{project}/work"):
         return RedirectResponse(response.headers["location"].replace(f"/projects/{project}/work", "/projects/work", 1),
                                 status_code=303)
@@ -1202,7 +1204,7 @@ def project_linear_project_route(project_id: int, linear_project: str = Form(...
 
 @app.get("/projects/{project_id}/work")
 def project_work_page(request: Request, project_id: int, sort: str = "", label: str = "", owner: str = "",
-                      status: str = "", due: str = ""):
+                      status: str = "", due: str = "", follow: int | None = None, session: int | None = None):
     _mark_viewed()
     conn = db.get_connection()
     ctx = _filtered_work(conn, project_id, _project_context(conn, project_id, "work", **_work_sort(sort)),
@@ -1211,7 +1213,26 @@ def project_work_page(request: Request, project_id: int, sort: str = "", label: 
     return templates.TemplateResponse(request, "project_work.html", {
         **ctx, "severities": db.BUG_SEVERITIES,
         "outcomes": db.list_outcomes(conn, project_id=project_id),
+        "prefill": _follow_up(conn, project_id, follow, session),
     })
+
+
+def _follow_up(conn, project_id: int, item_id: int | None, session_id: int | None) -> dict | None:
+    """New work pre-filled to follow on from an item or a session of this project."""
+    if item_id:
+        item = db.get_decision_request(conn, item_id)
+        if item and item["project_id"] == project_id:
+            return {"title": f"Follow up on #{item_id}: {item['title']}",
+                    "detail": f"Follows #{item_id} {item['title']} (/decisions/{item_id}).",
+                    "outcome_id": item.get("outcome_id")}
+    if session_id:
+        row = conn.execute("SELECT * FROM sessions WHERE id = ? AND project_id = ?", (session_id, project_id)).fetchone()
+        if row:
+            recap = db.plain_text(row["last_summary"] or "")
+            return {"title": "", "detail": f"Follows the session {db._session_name(dict(row))} (/sessions/{session_id})."
+                                           + (f"\n\nIts recap: {recap[:600]}" if recap else ""),
+                    "outcome_id": row["outcome_id"]}
+    return None
 
 
 @app.get("/projects/{project_id}/decisions")
@@ -1323,7 +1344,15 @@ async def _add_work(project_id: int, kind: str, title: str, repository: str = ""
         error = await _dispatch(conn, item_id)
         if error:
             return _with_launch_error(f"/decisions/{item_id}", error)
-    return RedirectResponse(back, status_code=303)
+    label = f"{'Started' if run_now and kind != 'me' else 'Added'} #{item_id} {title.strip()}"
+    return _with_added(RedirectResponse(back, status_code=303), item_id, label)
+
+
+def _with_added(response: RedirectResponse, item_id: int, label: str) -> RedirectResponse:
+    """A short-lived cookie the next page turns into a toast linking to the new item."""
+    response.set_cookie("apo_added", quote(json.dumps({"href": f"/decisions/{item_id}", "label": label}), safe=""),
+                        max_age=60, path="/", samesite="lax")
+    return response
 
 
 @app.post("/projects/{project_id}/pin")
@@ -1525,14 +1554,38 @@ def _filter_chips(q: str, deep: int, filters: dict) -> list[dict]:
 
 
 @app.post("/bulk")
-def bulk_route(action: str = Form(...), ids: list[int] = Form([]), preset: str = Form(""), owner: str = Form(""),
-               due_on: str = Form(""), next: str | None = Form(None)):
+async def bulk_route(action: str = Form(...), ids: list[int] = Form([]), preset: str = Form(""), owner: str = Form(""),
+                     due_on: str = Form(""), next: str | None = Form(None)):
+    if action == "start":
+        return _with_param(_safe_next(next, "/projects/work"), "bulk", await _start_many(ids))
     try:
         result = db.bulk_apply(db.get_connection(), action, ids, preset=preset or None, owner=owner or None,
                                due_on=due_on or None)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return _with_param(_safe_next(next, "/projects/work"), "bulk", result["summary"])
+
+
+async def _start_many(ids: list[int]) -> str:
+    """Start a background session on each checked task that is ready for an agent."""
+    conn = db.get_connection()
+    started, skipped, failed = 0, 0, []
+    for item_id in ids:
+        task = db.get_decision_request(conn, item_id)
+        if task is None or _start_refusal(conn, task):
+            skipped += 1
+            continue
+        error = await _dispatch(conn, item_id)
+        if error:
+            failed.append(f"#{item_id}")
+        else:
+            started += 1
+    parts = [f"Started {started} agent{'s' if started != 1 else ''}"]
+    if skipped:
+        parts.append(f"{skipped} not ready for an agent")
+    if failed:
+        parts.append(f"couldn't start {', '.join(failed)}")
+    return "; ".join(parts) + "."
 
 
 @app.post("/views")
@@ -2459,19 +2512,25 @@ def _rule_draft(decision: dict) -> str | None:
 
 
 @app.post("/decisions/{decision_id}/start")
-async def start_task(decision_id: int):
-    """Hand a READY task to a new background session in its folder."""
+async def start_task(decision_id: int, next: str | None = Form(None)):
+    """Hand a READY task to a new background session in its folder. From a list (next),
+    a failure comes back there as the page's error."""
     conn = db.get_connection()
     task = db.get_decision_request(conn, decision_id)
     if task is None:
         raise HTTPException(status_code=404, detail="Decision not found")
-    back = f"/decisions/{decision_id}"
+    back = _safe_next(next, f"/decisions/{decision_id}")
+    fail = (lambda e: _with_param(back, "error", f"#{decision_id}: {e}")) if next else (lambda e: _with_launch_error(back, e))
+    error = _start_refusal(conn, task) or await _dispatch(conn, decision_id)
+    return fail(error) if error else RedirectResponse(back, status_code=303)
+
+
+def _start_refusal(conn, task: dict) -> str | None:
     if task["kind"] != "task" or task["status"] != "open":
-        return _with_launch_error(back, "Only a task that's ready for an agent can be started.")
+        return "Only a task that's ready for an agent can be started."
     if db.dispatch_in_flight(conn, task):
-        return _with_launch_error(back, f"Already started in the background (claude attach {task['dispatch_agent_id']}).")
-    error = await _dispatch(conn, decision_id)
-    return _with_launch_error(back, error) if error else RedirectResponse(back, status_code=303)
+        return f"Already started in the background (claude attach {task['dispatch_agent_id']})."
+    return None
 
 
 @app.post("/decisions/{decision_id}/repository")

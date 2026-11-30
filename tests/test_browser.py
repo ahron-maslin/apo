@@ -227,9 +227,9 @@ def test_new_work_shows_the_fields_for_the_kind_you_pick(server, tmp_path):
         me = await js(state)
         return before, bug, me
 
-    # Start a session sits under More, which picking A bug opens; Me never starts one.
+    # Start now sits beside Add for an agent or a bug; Me never starts one. A bug's fields show once picked.
     assert _in_browser(f"{server}/projects/{project['id']}/work", "#work-title", act) == (
-        [False, False], [True, True], [False, False])
+        [False, True], [True, True], [False, False])
 
 
 def test_new_work_taller_than_the_window_scrolls_on_its_own(server, tmp_path):

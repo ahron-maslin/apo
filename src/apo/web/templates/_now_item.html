@@ -120,6 +120,7 @@
       <form method="post" action="/sessions/{{ item.session.id }}/reviewed" class="inline-form now-actions">
         <input type="hidden" name="next" value="{{ item_next }}">
         <button type="submit" class="btn btn--secondary btn--sm" data-now-primary>{{ icon("check") }}Reviewed</button>
+        {% if item.session.project_id %}<a class="btn btn--ghost btn--sm" href="/projects/{{ item.session.project_id }}/work?session={{ item.session.id }}#new-work">{{ icon("plus") }}Follow up</a>{% endif %}
       </form>
     {% elif item.kind in ("permission", "input") %}
       <p class="hint">It's waiting in its terminal{% if item.session.cwd %} ({{ item.session.cwd }}){% endif %}.</p>

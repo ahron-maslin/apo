@@ -104,6 +104,12 @@
           <button type="submit" class="btn btn--secondary btn--sm" data-key-done aria-label="Done: {{ i.title }}">{{ icon("check") }}Done</button>
         </form>
       {% endif %}
+      {% if i.kind == "task" and i.state == "Ready" and not i.dispatched %}
+        <form method="post" action="/decisions/{{ i.id }}/start" class="inline-form">
+          <input type="hidden" name="next" value="{{ next }}">
+          <button type="submit" class="btn btn--secondary btn--sm" aria-label="Start an agent on: {{ i.title }}">{{ icon("zap") }}Start</button>
+        </form>
+      {% endif %}
       {% if i.since %}<span class="muted">{{ i.since | ago }}</span>{% endif %}
       {% if open_row %}
         <details class="row-more menu disclosure">

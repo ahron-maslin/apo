@@ -1608,7 +1608,7 @@ def project_work(conn: sqlite3.Connection, project_id: int | None) -> dict:
             target = "needs_you" if due else "waiting"
             groups[target].append({**item, "state": "Check on it" if due else f"Waiting on {d.get('waiting_on') or 'someone else'}"})
         elif owner == "agent":
-            groups["ready"].append({**item, "state": "Ready", "stuck": stuck_info(
+            groups["ready"].append({**item, "state": "Ready", "dispatched": dispatch_in_flight(conn, d), "stuck": stuck_info(
                 d["created_at"], "ready, but no agent has picked it up")})
         else:
             state = {"decision": "Decide", "action": "Do it", "review": "Review"}.get(d["kind"], "Yours")

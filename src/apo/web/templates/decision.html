@@ -256,7 +256,6 @@
 
     <aside class="detail-aside" aria-label="Decision details">
       {% set c = connections %}
-      {% if c.goal or c.filed_by or c.workers or merge or dependencies.blockers or dependencies.dependents %}
       <section class="surface aside-panel connections" id="connections">
         <h2>Connections</h2>
         <dl class="meta-list connections-list">
@@ -271,8 +270,8 @@
           {% if dependencies.dependents %}<dt>Blocks</dt>
             <dd>{% for b in dependencies.dependents %}<a href="/decisions/{{ b.id }}">{{ ref(b.id) }}{{ b.title }}</a>{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}
         </dl>
+        <a class="section-link" href="/projects/{{ decision.project_id }}/work?follow={{ decision.id }}#new-work">{{ icon("plus") }}New follow-up</a>
       </section>
-      {% endif %}
       <section class="surface aside-panel">
         <h2>Progress</h2>
         {% set answered = decision.answer_text %}

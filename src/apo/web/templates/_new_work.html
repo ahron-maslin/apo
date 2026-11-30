@@ -1,0 +1,86 @@
+{#
+  The one New-work form. Context: nw_action (where it posts); nw_destinations (All
+  projects: the project picker); nw_outcomes, nw_repositories, nw_folder_default,
+  nw_severities, nw_autonomy, nw_project_id (one project's form); nw_prefill
+  ({title, detail, outcome_id}, for a follow-up); nw_uploads (screenshots).
+#}
+{% from "_macros.html" import icon, folder_select %}
+{% set prefill = nw_prefill or {} %}
+<form method="post" action="{{ nw_action }}" class="form-stack new-work"{% if nw_uploads %} enctype="multipart/form-data"{% endif %}>
+  {% if nw_destinations %}
+    <label class="field-label" for="item-project">Project</label>
+    <select id="item-project" class="input" name="project" required>
+      {%- for d in nw_destinations %}
+        {%- if d.folders %}
+      <optgroup label="{{ d.name }}">
+        {%- for f in d.folders %}<option value="{{ f.value }}" title="{{ f.local_path | home }}">{{ d.name }} / {{ f.label }}</option>{% endfor %}
+      </optgroup>
+        {%- else %}
+      <option value="{{ d.value }}">{{ d.name }}</option>
+        {%- endif %}
+      {%- endfor %}
+    </select>
+  {% endif %}
+  <fieldset class="kind-picker">
+    <legend class="field-label">For</legend>
+    <label><input type="radio" name="kind" value="task" checked> An agent</label>
+    <label data-hotkey="b" title="Bug (b)"><input type="radio" name="kind" value="bug"> A bug</label>
+    <label><input type="radio" name="kind" value="me"> Me</label>
+  </fieldset>
+  <label class="field-label" for="work-title">What</label>
+  <input id="work-title" class="input" name="title" required placeholder="Add rate limiting to the API" data-hotkey="a"
+         autocomplete="off" value="{{ prefill.title or '' }}"{% if prefill %} autofocus{% endif %}>
+  {% if nw_severities %}
+  <div class="bug-only form-stack">
+    <label class="field-label" for="work-expected">What you expected (optional)</label>
+    <textarea id="work-expected" class="textarea" name="expected" rows="2"></textarea>
+    <label class="field-label" for="work-steps">Steps to reproduce (optional)</label>
+    <textarea id="work-steps" class="textarea" name="steps" rows="3"></textarea>
+    <label class="field-label" for="work-severity">Severity</label>
+    <select id="work-severity" class="input" name="severity">
+      {% for s in nw_severities %}<option value="{{ s }}"{% if s == "normal" %} selected{% endif %}>{{ s | capitalize }}</option>{% endfor %}
+    </select>
+  </div>
+  {% endif %}
+  <details class="new-work-more disclosure"{% if prefill.detail %} open{% endif %}>
+    <summary>{{ icon("chevron-right", cls="chev") }}<span class="not-bug">More: detail{% if nw_uploads %}, screenshot{% endif %}{% if nw_outcomes %}, goal{% endif %}, due, labels</span><span class="bug-only">What happened{% if nw_uploads %}, screenshot{% endif %}{% if nw_outcomes %}, goal{% endif %}, due, labels</span></summary>
+    <div class="form-stack new-work-more-body">
+      <label class="field-label" for="work-detail"><span class="not-bug">Detail</span><span class="bug-only">What happened</span> (optional)</label>
+      {% if nw_uploads %}
+      <div class="composer-box" data-screenshot-picker>
+        <div class="drop-overlay" aria-hidden="true">{{ icon("image") }} Drop to attach</div>
+        <textarea id="work-detail" class="textarea" name="detail" rows="2" data-submit-shortcut>{{ prefill.detail or "" }}</textarea>
+        <div class="attachments not-me" data-screenshot-grid></div>
+        <div class="composer-toolbar not-me">
+          <label class="btn btn--ghost btn--sm attachment-add-btn">
+            <input type="file" name="screenshots" multiple accept="image/png,image/jpeg,image/gif,image/webp"
+                   class="sr-only" data-screenshot-input>
+            {{ icon("paperclip") }}<span>Screenshot</span>
+          </label>
+          <span class="attachment-hint">or paste / drop</span>
+        </div>
+      </div>
+      {% else %}
+      <textarea id="work-detail" class="textarea" name="detail" rows="2" data-submit-shortcut>{{ prefill.detail or "" }}</textarea>
+      {% endif %}
+      {% if nw_outcomes %}
+        <label class="field-label" for="work-goal">Goal (optional)</label>
+        <select id="work-goal" class="input" name="outcome">
+          <option value="">None</option>
+          {% for o in nw_outcomes %}<option value="{{ o.id }}"{% if o.id == prefill.outcome_id %} selected{% endif %}>{{ o.title }}</option>{% endfor %}
+        </select>
+      {% endif %}
+      {% if nw_repositories and nw_repositories | length > 1 %}{{ folder_select(nw_repositories, nw_folder_default, "work-folder") }}{% endif %}
+      <label class="field-label" for="work-due">Due (optional)</label>
+      <input id="work-due" class="input" type="date" name="due_on">
+      <label class="field-label" for="work-labels">Labels (optional, comma-separated)</label>
+      <input id="work-labels" class="input" name="labels" placeholder="api, billing" autocomplete="off">
+      <p class="field-hint not-me">It becomes READY in the repo's <code>INDEX.md</code> for the next session or <code>/decisions</code>{% if nw_autonomy %}. Started now, it runs with {{ {"ask": "your normal permissions", "edits": "Accept file edits", "plan": "Plan only"}[nw_autonomy] }} (set in the project's <a href="/projects/{{ nw_project_id }}/settings#rules">settings</a>){% endif %}.</p>
+      <p class="field-hint me-only">It goes on your Now.</p>
+    </div>
+  </details>
+  <div class="new-work-submit">
+    <button type="submit" class="btn btn--primary btn--sm">Add</button>
+    <label class="inline-check not-me"><input type="checkbox" name="run_now" value="1"> Start an agent on it now</label>
+  </div>
+</form>

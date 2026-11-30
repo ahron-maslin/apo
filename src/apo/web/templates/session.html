@@ -52,7 +52,7 @@
     </div>
   </header>
 
-  {% set has_links = links.working or links.asked or links.goals or branch %}
+  {% set has_links = links.working or links.asked or links.goals or branch or s.project_id %}
   {% if has_links %}
   <section class="section" id="connections" aria-label="What this session is linked to">
     <dl class="surface meta-list connections-list">
@@ -72,6 +72,7 @@
               <button type="submit" class="btn btn--secondary btn--xs">Merge</button>
             </form>
           {% endif %}</dd>{% endif %}
+      {% if s.project_id %}<dt>Next</dt><dd><a href="/projects/{{ s.project_id }}/work?session={{ s.id }}#new-work">{{ icon("plus") }}Follow up with new work</a></dd>{% endif %}
     </dl>
   </section>
   {% endif %}

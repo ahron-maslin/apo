@@ -69,6 +69,24 @@
 
   // Done, Cancel, Snooze and answers leave a short-lived cookie naming the item; show an
   // Undo toast for it once, wherever the redirect landed.
+  // New work leaves a cookie naming the item it made: a toast with a link to it.
+  function consumeAdded() {
+    var match = document.cookie.match(/(?:^|; )apo_added=([^;]*)/);
+    if (!match) return;
+    document.cookie = "apo_added=; Max-Age=0; path=/";
+    var info;
+    try { info = JSON.parse(decodeURIComponent(match[1])); } catch (e) { return; }
+    toast(info.label + ".", "success", 8000);
+    var stack = document.getElementById("app-toast-stack");
+    var el = stack && stack.lastElementChild;
+    if (!el || !/^\/decisions\/\d+$/.test(info.href)) return;
+    var link = document.createElement("a");
+    link.className = "btn btn--secondary btn--sm toast-undo";
+    link.href = info.href;
+    link.textContent = "Open";
+    el.insertBefore(link, el.querySelector(".toast-close"));
+  }
+
   function consumeUndo() {
     var match = document.cookie.match(/(?:^|; )apo_undo=([^;]*)/);
     if (!match) return;
@@ -1158,6 +1176,7 @@
     initThemeToggle();
     autoEnhance(document);
     consumeUndo();
+    consumeAdded();
     openHashTarget();
   });
 
