@@ -274,10 +274,19 @@
   });
   dialog.addEventListener("click", function (event) { if (event.target === dialog) dialog.close(); });
 
+  function isPaletteShortcut(event) {
+    if (!event.metaKey && !event.ctrlKey) return false;
+    var key = (event.key || "").toLowerCase();
+    if (key === "k") return true;
+    // A non-Latin layout types its own letter on the K key (Hebrew: ל), yet the browser
+    // still treats it as its Ctrl+K and opens its search bar, so go by the key's place.
+    return !event.altKey && key.length === 1 && !/[a-z]/.test(key) && event.code === "KeyK";
+  }
+
   document.addEventListener("keydown", function (event) {
     var typing = document.activeElement && (document.activeElement.isContentEditable ||
       /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName));
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); open(); }
+    if (isPaletteShortcut(event)) { event.preventDefault(); open(); }
     else if (event.key === ":" && !typing && !dialog.open) { event.preventDefault(); open(); }
   });
   document.querySelectorAll("[data-palette-open]").forEach(function (b) { b.addEventListener("click", open); });
