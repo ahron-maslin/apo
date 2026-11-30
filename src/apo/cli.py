@@ -6,6 +6,8 @@ Claude Code calls, and a command line for agents and scripts that can't use MCP.
 import argparse
 import json
 import os
+import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -153,6 +155,60 @@ def _cmd_list(args: argparse.Namespace) -> None:
         if row["answer_text"]:
             print(f"    A: {row['answer_text']}")
         print()
+
+
+def _search_query(words: list[str]) -> str:
+    """A shell-quoted argument with a space in it stays one phrase, as "two words" does in the dashboard."""
+    return " ".join(f'"{w}"' if len(w.split()) > 1 and '"' not in w else w for w in words)
+
+
+def _search_date(value: str | None) -> str | None:
+    if value and re.fullmatch(r"\d{1,4}[dw]", value.strip().lower()):
+        return db.parse_since(value).astimezone(timezone.utc).date().isoformat()
+    return value
+
+
+def _cmd_search(args: argparse.Namespace) -> None:
+    conn = db.get_connection()
+    filters = {"status": args.status, "project": args.project, "owner": args.owner, "label": args.label,
+               "since": args.since, "until": args.until}
+    if args.transcripts:
+        query = " ".join(args.words).strip()
+        if any(filters.values()):
+            args.usage_error("--transcripts takes no filters, only --limit and --json")
+        if len(query) < 3:
+            args.usage_error("--transcripts needs at least three characters to look for")
+        if not shutil.which("rg"):
+            print("Searching transcripts needs ripgrep (rg) on your PATH.", file=sys.stderr)
+            sys.exit(1)
+        hits = db.search_transcripts(conn, query, limit=args.limit)
+    else:
+        query = _search_query(args.words)
+        if not query.strip() and not any(filters.values()):
+            args.usage_error("give some words to look for, or a filter")
+        if args.project:
+            project = db.find_project(conn, args.project)
+            if project is None:
+                print(f"No project named '{args.project}'.", file=sys.stderr)
+                sys.exit(1)
+            filters["project"] = project["name"]
+        try:
+            filters["since"], filters["until"] = _search_date(args.since), _search_date(args.until)
+            hits = db.search_filtered(conn, query, **filters, limit=args.limit)
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            sys.exit(1)
+    if args.json:
+        print(json.dumps(hits))
+        return
+    if not hits:
+        print("Nothing found.")
+        return
+    rows = [(h["subkind"], f"#{h['ref']}" if h["kind"] == "item" else (h.get("session_id") or "")[:8],
+             h["status"].upper(), h["project_name"] or "-", " ".join(h["title"].split())) for h in hits]
+    widths = [max(len(row[i]) for row in rows) for i in range(4)]
+    for row in rows:
+        print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)) + "  " + row[4])
 
 
 def _cmd_show(args: argparse.Namespace) -> None:
@@ -1072,6 +1128,24 @@ def main(argv: list[str] | None = None) -> None:
     lst.add_argument("--search", default=None, help="Substring match against title/question/context")
     lst.add_argument("--json", action="store_true", help="Emit JSON instead of human-readable text")
     lst.set_defaults(func=_cmd_list)
+
+    search_p = sub.add_parser("search", help="Search items, session recaps and goals, as the dashboard's search does")
+    search_p.add_argument("words", nargs="*",
+                          help='Words that all have to match ("two words" quoted is one phrase); 447 finds item #447, '
+                          "the start of a session's id finds that session")
+    search_p.add_argument("--status", default=None,
+                          help="An item's open, in_progress, answered, resolved or cancelled; a session's running, "
+                          "idle or ended; a goal's active, paused, achieved or dropped")
+    search_p.add_argument("--project", default=None)
+    search_p.add_argument("--owner", choices=["me", "agent", "external"], default=None, help="Items only")
+    search_p.add_argument("--label", default=None, help="Items only")
+    search_p.add_argument("--since", default=None, help="Created on or after: YYYY-MM-DD, or 7d, 2w")
+    search_p.add_argument("--until", default=None, help="Created on or before: YYYY-MM-DD, or 7d, 2w")
+    search_p.add_argument("--limit", type=int, default=50, help="At most this many of each kind (default 50)")
+    search_p.add_argument("--transcripts", action="store_true",
+                          help="Search session transcripts instead (needs ripgrep; takes no filters)")
+    search_p.add_argument("--json", action="store_true", help="Emit JSON instead of human-readable text")
+    search_p.set_defaults(func=_cmd_search, usage_error=search_p.error)
 
     show = sub.add_parser("show", help="Show full detail for one decision request")
     show.add_argument("decision_id", type=int)

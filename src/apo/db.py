@@ -864,7 +864,8 @@ def _search_hit(conn: sqlite3.Connection, kind: str, rowid: int, terms: list[str
         s = dict(row)
         s["project_name"] = get_project_name(conn, s["project_id"]) if s["project_id"] else None
         hit = {"title": _session_name(s), "status": s["status"], "subkind": "session",
-               "href": f"/sessions/{s['id']}", "resume_command": session_resume_command(s)}
+               "session_id": s["claude_session_id"], "href": f"/sessions/{s['id']}",
+               "resume_command": session_resume_command(s)}
     else:
         row = conn.execute("SELECT id, title, status, project_id FROM outcomes WHERE id = ?", (rowid,)).fetchone()
         if row is None:
@@ -1050,8 +1051,8 @@ def search_transcripts(conn: sqlite3.Connection, query: str, timeout: float = 10
         s = dict(row)
         s["project_name"] = get_project_name(conn, s["project_id"]) if s["project_id"] else None
         clean = excerpt.replace("\\n", " ").replace('\\"', '"')
-        hits.append({"kind": "transcript", "ref": sid, "title": _session_name(s), "status": s["status"],
-                     "subkind": "transcript", "project_name": s["project_name"], "snippet": _snippet(clean, [query]),
+        hits.append({"kind": "transcript", "ref": sid, "session_id": sid, "title": _session_name(s),
+                     "status": s["status"], "subkind": "transcript", "project_name": s["project_name"], "snippet": _snippet(clean, [query]),
                      "href": f"/sessions/{s['id']}", "resume_command": session_resume_command(s),
                      "last_seen_at": s["last_seen_at"]})
     hits.sort(key=lambda h: h["last_seen_at"] or "", reverse=True)

@@ -851,3 +851,14 @@ def test_search_transcripts(db_path, tmp_path):
     assert "transcript" in found.stdout and "11111111" in found.stdout and "acme" in found.stdout
     assert plain.stdout.strip() == "Nothing found."
     assert filtered.returncode == 2 and "--transcripts" in filtered.stderr
+
+
+def test_search_transcripts_without_ripgrep_says_so_instead_of_finding_nothing(db_path, capsys, monkeypatch):
+    from apo import cli
+
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+
+    with pytest.raises(SystemExit) as missing:
+        cli.main(["search", "--transcripts", "flux capacitor"])
+
+    assert missing.value.code == 1 and "ripgrep" in capsys.readouterr().err

@@ -418,6 +418,8 @@ Press `/` anywhere (or `g` then `f`), or type anything in the palette and choose
 
 In the results, `j`/`k` move and `↵` opens. `Esc` leaves the search box first.
 
+From a terminal, `apo search stripe webhook` does the same search and prints one line per hit: its kind, the item's number (or the start of a session's id), status, project and title. `apo search 447` finds item #447 whatever its status (in a shell, `#447` needs quotes, since `#` starts a comment), and the start of a session's id finds that session. The filters are flags: `--status`, `--project`, `--owner me|agent|external`, `--label`, `--since` and `--until` (YYYY-MM-DD, or `7d`, `2w`), and `--limit`; filters alone list the newest matching rows. `--transcripts` searches the transcripts instead, and `--json` prints the hits as JSON.
+
 ## Notifications
 
 Off until you turn them on: **Settings → Notifications → Turn on** (once per browser). Then a move interrupts you only when:
@@ -487,6 +489,7 @@ Without MCP, or in a session too old to have a tool, there's the `apo` CLI:
 - **Decisions:** `apo ask`, `apo act`, `apo answer`, `apo list`, `apo pending [--all]`, `apo resolve`.
 - **Tasks:** `apo tasks`, `apo claim <id>`, `apo complete <id> --note "..."`. `apo complete` also takes `--outcome partial`, `--done`, `--not-done`, `--left-for-human` and `--branch`; a partial completion shows as "Partly done". `apo retry <id>` puts a failed, cancelled, finished or stuck-claimed task back to READY (history is kept); `apo stuck` lists claimed tasks whose session has ended. A task's page shows its History: every claim, completion, release and retry.
 - **Bugs:** `apo bug "What's wrong" [--happened ...] [--expected ...] [--steps ...] [--severity low|normal|urgent]`, from the project's folder or with `--project NAME`. It files a task labelled bug, like A bug in New work.
+- **Search:** `apo search <words> [--status ...] [--project ...] [--owner ...] [--label ...] [--since ...] [--until ...] [--transcripts] [--json]`, the dashboard's search (see [Search](#search)).
 
 ## Settings
 
