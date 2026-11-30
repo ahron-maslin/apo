@@ -5,8 +5,8 @@
 #}
 {% from "_macros.html" import due_buckets, icon %}
 {% from "_project_macros.html" import work_row, filter_bar %}
-{% set groups = [("needs_you", "Needs you", "warning"), ("ready", "Ready for an agent", "neutral"),
-                 ("in_progress", "In progress", "info"), ("waiting", "Waiting", "neutral"), ("done", "Done this week", "success")] %}
+{% set groups = [("ready", "Ready for an agent", "neutral"), ("in_progress", "In progress", "info"),
+                 ("waiting", "Waiting", "neutral"), ("done", "Done this week", "success")] %}
 <div class="work-toolbar">
   <div class="sort-toggle" role="group" aria-label="Sort">
     <a href="{{ sort_links.filed }}"{% if sort != "due" %} aria-current="true"{% endif %}>Filed</a>
@@ -20,6 +20,11 @@
 </div>
 {% if filter_chips %}
   <p class="filter-chips">{% for c in filter_chips %}<a class="badge filter-chip tone-neutral" href="{{ c.href }}" title="Remove this filter">{{ c.text }} {{ icon("x") }}</a>{% endfor %}</p>
+{% endif %}
+{% if work.needs_you %}
+  {% set now_href = "/?project=" ~ (p.name | urlencode) if p else "/" %}
+  <p class="work-needs-you">{{ icon("zap") }}<span><strong>{{ work.needs_you | length }} waiting on you</strong>{% if show_project %} across projects{% endif %}.</span>
+    <a class="section-link" href="{{ now_href }}">Answer them on Now {{ icon("arrow-right") }}</a></p>
 {% endif %}
 {% if not (work.needs_you or work.ready or work.in_progress or work.waiting or work.done) %}
   <p class="hint">{% if filters.active %}Nothing matches this filter.{% elif show_project %}Nothing open in any project.{% else %}Nothing open. Add work, a bug or something for yourself with New work, or start a goal on the Overview.{% endif %}</p>
@@ -42,3 +47,11 @@
     {% endif %}
   </section>
 {% endif %}{% endfor %}
+{% if work.needs_you %}
+  <details class="section work-needs-you-rows disclosure"{% if filters.active %} open{% endif %}>
+    <summary>{{ icon("chevron-right", cls="chev") }}Waiting on you <span class="count-chip">{{ work.needs_you | length }}</span></summary>
+    <ul class="history-list surface project-queue work-list">
+      {% for i in work.needs_you %}{{ work_row(i, "warning", request.url.path, show_project=show_project, ranking=not show_project and sort != "due") }}{% endfor %}
+    </ul>
+  </details>
+{% endif %}

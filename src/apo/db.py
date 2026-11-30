@@ -1584,7 +1584,8 @@ def project_work(conn: sqlite3.Connection, project_id: int | None) -> dict:
         owner = _OWNER_WORDS.get(d.get("assignee") or "human", "you")
         item = {"id": d["id"], "kind": d["kind"], "title": d["title"], "owner": owner, "labels": d.get("labels") or [],
                 "note_count": d.get("note_count") or 0, "since": d["created_at"], "href": f"/decisions/{d['id']}", "summary": d.get("summary"),
-                "project_id": d["project_id"], "project_name": row["project_name"], "due_on": d.get("due_on")}
+                "project_id": d["project_id"], "project_name": row["project_name"], "due_on": d.get("due_on"),
+                "recommendation": d.get("recommendation")}
         status = d["status"]
         item["due_bucket"] = None if status in ("resolved", "cancelled") else due_bucket(d.get("due_on"))
         item["stuck"] = None

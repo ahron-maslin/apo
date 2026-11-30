@@ -609,6 +609,7 @@ def test_keyboard_focus_rings_filled_and_outlined_buttons(server, tmp_path):
                                options=[{"label": "Postgres"}, {"label": "SQLite"}])
 
     async def act(js):
+        await js("document.querySelectorAll('details.work-needs-you-rows').forEach(d => { d.open = true; })")
         return await js(FOCUSED_SHADOWS)
 
     for selector, (visible, shadow) in _in_browser(f"{server}/projects/{project['id']}/work", ".work-row-end", act).items():

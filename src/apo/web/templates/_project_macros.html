@@ -98,6 +98,12 @@
     </div>
     {% set open_row = i.state not in ("Done", "Partly done", "Cancelled") %}
     <div class="work-row-end">
+      {% if i.kind == "decision" and i.recommendation and i.state == "Decide" %}
+        <form method="post" action="/decisions/{{ i.id }}/answer" class="inline-form">
+          <input type="hidden" name="choice" value="recommendation"><input type="hidden" name="next" value="{{ next }}">
+          <button type="submit" class="btn btn--secondary btn--sm now-accept" title="Accept: {{ i.recommendation }}">{{ icon("bulb") }}<span class="now-accept-text">Accept: {{ i.recommendation }}</span></button>
+        </form>
+      {% endif %}
       {% if i.kind == "action" and i.state == "Do it" %}
         <form method="post" action="/decisions/{{ i.id }}/answer" class="inline-form">
           <input type="hidden" name="choice" value="done"><input type="hidden" name="next" value="{{ next }}">

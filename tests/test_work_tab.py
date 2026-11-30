@@ -77,7 +77,7 @@ def test_a_rows_rare_moves_sit_in_its_menu(client, acme):
     html = client.get(f"/projects/{acme['id']}/work").text
 
     def menu(item):
-        row = html[html.index(f'value="{item}"'):]
+        row = html[html.index(f'aria-label="Select #{item}"'):]
         row = row[:row.index("</li>")]
         return re.search(r'<details class="[^"]*row-more[^"]*".*?</details>', row, re.S).group(0)
 
