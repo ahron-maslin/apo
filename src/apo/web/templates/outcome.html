@@ -6,45 +6,7 @@
 {% set owner_labels = {"me": "You", "agent": "Agent", "external": "Waiting"} %}
 {% set here = "/outcomes/" ~ outcome.id %}
 
-{% block content %}
-<main id="main-content" class="page page--narrow">
-  <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/projects#goals">Goals</a> › <a href="/projects/{{ outcome.project_id }}">{{ outcome.project_name }}</a></nav>
-  <header class="page-header">
-    <div>
-      <span class="eyebrow">Goal · {{ outcome.status | capitalize }}{% if outcome.created_by == "agent" %} · started by an agent{% endif %}</span>
-      <h1>{{ outcome.title }}</h1>
-      {% if outcome.linear_url %}<p class="page-desc">{{ linear_badge(outcome) }} Planned in Linear. Its sub-issues are the steps, a step added here becomes one, and closing a step or the goal carries across both ways.</p>{% endif %}
-      {% if outcome.description %}<p class="page-desc outcome-description">{{ outcome.description }}</p>{% endif %}
-      {% if outcome.done_when %}<p class="page-desc"><strong>Done when:</strong> {{ outcome.done_when }}</p>{% endif %}
-      <form method="post" action="/outcomes/{{ outcome.id }}/due" class="inline-form due-form">
-        {{ due_badge(outcome.due_on) }}
-        <label class="sr-only" for="outcome-due">Due date</label>
-        <input id="outcome-due" class="input input--sm" type="date" name="due_on" value="{{ outcome.due_on or '' }}">
-        <button type="submit" class="btn btn--secondary btn--sm">{{ "Change due date" if outcome.due_on else "Set a due date" }}</button>
-      </form>
-    </div>
-    <form method="post" action="/outcomes/{{ outcome.id }}/status" class="outcome-status-buttons">
-      {% if outcome.status != "achieved" %}<button type="submit" name="status" value="achieved" class="btn btn--{{ 'primary' if progress.ready_to_close else 'secondary' }} btn--sm">{{ icon("check") }}Mark achieved</button>{% endif %}
-      {% if outcome.status == "active" %}<button type="submit" name="status" value="paused" class="btn btn--ghost btn--sm">Pause</button>{% endif %}
-      {% if outcome.status in ("paused", "achieved", "dropped") %}<button type="submit" name="status" value="active" class="btn btn--ghost btn--sm">Reopen</button>{% endif %}
-    </form>
-    {% if outcome.status != "dropped" %}
-      <form method="post" action="/outcomes/{{ outcome.id }}/status" class="inline-form" data-confirm="Drop this outcome? Its open steps are cancelled{% if outcome.linear_url %}, and so is {{ outcome.linear_identifier }} in Linear{% endif %}.">
-        <input type="hidden" name="status" value="dropped">
-        <button type="submit" class="btn btn--ghost btn--sm">Drop</button>
-      </form>
-    {% endif %}
-  </header>
-
-  <div class="outcome-summary">
-    <span class="progress" aria-hidden="true"><span style="width: {{ (100 * progress.done / progress.total) | round | int if progress.total else 0 }}%"></span></span>
-    <span>{{ progress.done }} of {{ progress.total }} done{% if progress.next %} · next: <span class="owner-pill owner-{{ progress.next_owner }}">{{ owner_labels[progress.next_owner] }}</span> {{ progress.next.title }}{% elif progress.ready_to_close %} · every step is done{% endif %}</span>
-  </div>
-
-  {% if trend.days | length > 1 %}<div class="outcome-trend">{{ burnup(trend, 240, 48) }} {{ stall_warning(trend) }}</div>{% endif %}
-
-  <ol class="checklist-steps surface">
-    {% for s in progress.steps %}
+{% macro step_item(s) %}
       <li class="step step-{{ s.status }}{{ ' is-blocked' if s.blocked_by and not s.done else '' }}">
         <span class="step-check" aria-hidden="true">{% if s.done %}{{ icon("check") }}{% elif s.status == "cancelled" %}✕{% elif s.status == "in_progress" %}⟳{% else %}○{% endif %}</span>
         <div class="step-main">
@@ -94,8 +56,51 @@
           {% endif %}
         </div>
       </li>
+{% endmacro %}
+
+{% block content %}
+<main id="main-content" class="page page--narrow">
+  <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/projects#goals">Goals</a> › <a href="/projects/{{ outcome.project_id }}">{{ outcome.project_name }}</a></nav>
+  <header class="page-header">
+    <div>
+      <span class="eyebrow">Goal · {{ outcome.status | capitalize }}{% if outcome.created_by == "agent" %} · started by an agent{% endif %}</span>
+      <h1>{{ outcome.title }}</h1>
+      {% if outcome.linear_url %}<p class="page-desc">{{ linear_badge(outcome) }} Planned in Linear. Its sub-issues are the steps, a step added here becomes one, and closing a step or the goal carries across both ways.</p>{% endif %}
+      {% if outcome.description %}<p class="page-desc outcome-description">{{ outcome.description }}</p>{% endif %}
+      {% if outcome.done_when %}<p class="page-desc"><strong>Done when:</strong> {{ outcome.done_when }}</p>{% endif %}
+      <form method="post" action="/outcomes/{{ outcome.id }}/due" class="inline-form due-form">
+        {{ due_badge(outcome.due_on) }}
+        <label class="sr-only" for="outcome-due">Due date</label>
+        <input id="outcome-due" class="input input--sm" type="date" name="due_on" value="{{ outcome.due_on or '' }}">
+        <button type="submit" class="btn btn--secondary btn--sm">{{ "Change due date" if outcome.due_on else "Set a due date" }}</button>
+      </form>
+    </div>
+    <form method="post" action="/outcomes/{{ outcome.id }}/status" class="outcome-status-buttons">
+      {% if outcome.status != "achieved" %}<button type="submit" name="status" value="achieved" class="btn btn--{{ 'primary' if progress.ready_to_close else 'secondary' }} btn--sm">{{ icon("check") }}Mark achieved</button>{% endif %}
+      {% if outcome.status == "active" %}<button type="submit" name="status" value="paused" class="btn btn--ghost btn--sm">Pause</button>{% endif %}
+      {% if outcome.status in ("paused", "achieved", "dropped") %}<button type="submit" name="status" value="active" class="btn btn--ghost btn--sm">Reopen</button>{% endif %}
+    </form>
+    {% if outcome.status != "dropped" %}
+      <form method="post" action="/outcomes/{{ outcome.id }}/status" class="inline-form" data-confirm="Drop this outcome? Its open steps are cancelled{% if outcome.linear_url %}, and so is {{ outcome.linear_identifier }} in Linear{% endif %}.">
+        <input type="hidden" name="status" value="dropped">
+        <button type="submit" class="btn btn--ghost btn--sm">Drop</button>
+      </form>
+    {% endif %}
+  </header>
+
+  <div class="outcome-summary">
+    <span class="progress" aria-hidden="true"><span style="width: {{ (100 * progress.done / progress.total) | round | int if progress.total else 0 }}%"></span></span>
+    <span>{{ progress.done }} of {{ progress.total }} done{% if progress.next %} · next: <span class="owner-pill owner-{{ progress.next_owner }}">{{ owner_labels[progress.next_owner] }}</span> {{ progress.next.title }}{% elif progress.ready_to_close %} · every step is done{% endif %}</span>
+  </div>
+
+  {% if trend.days | length > 1 %}<div class="outcome-trend">{{ burnup(trend, 240, 48) }} {{ stall_warning(trend) }}</div>{% endif %}
+
+  {% set open_steps = progress.steps | rejectattr("done") | rejectattr("status", "equalto", "cancelled") | list %}
+  {% set closed_steps = progress.steps | reject("in", open_steps) | list %}
+  <ol class="checklist-steps surface">
+    {% for s in open_steps %}{{ step_item(s) }}
     {% else %}
-      <li class="step muted">No steps yet — add the first below.</li>
+      <li class="step muted">{{ "Every step is closed." if closed_steps else "No steps yet — add the first below." }}</li>
     {% endfor %}
   </ol>
 
@@ -130,6 +135,17 @@
       <div><button type="submit" class="btn btn--primary">Add step</button></div>
     </form>
   </section>
+
+  {% if closed_steps %}
+  <details class="steps-done disclosure">
+    <summary>{{ icon("chevron-right", cls="chev") }}{{ closed_steps | selectattr("done") | list | length }} done{% set cancelled = closed_steps | rejectattr("done") | list | length %}{% if cancelled %}, {{ cancelled }} cancelled{% endif %}</summary>
+    <ol class="checklist-steps surface">
+      {% for s in closed_steps %}{{ step_item(s) }}{% endfor %}
+    </ol>
+  </details>
+  {% endif %}
+
+
 
   {% if sessions %}
     <section class="section" aria-labelledby="outcome-sessions-heading">
