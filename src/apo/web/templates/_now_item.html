@@ -13,7 +13,7 @@
       <div class="now-head-main">
       {% if item.project_name %}<span class="badge badge--square tone-neutral now-project">{{ item.project_name }}</span>{% endif %}
       {% if item.decision %}
-        <a class="now-title" href="/decisions/{{ item.decision.id }}">{{ ref(item.decision.id) }}{{ item.title }}</a>
+        <a class="now-title" href="/decisions/{{ item.decision.id }}?from=now">{{ ref(item.decision.id) }}{{ item.title }}</a>
       {% elif item.session %}
         <a class="now-title" href="/sessions/{{ item.session.id }}">{{ item.title }}</a>
       {% elif item.outcome %}

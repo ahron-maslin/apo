@@ -560,6 +560,11 @@
       if (box) { event.preventDefault(); box.focus(); }
       return;
     } else if (event.key === "c") pick = ".copy-command [data-copy]";
+    else if (event.key === "n") {
+      var next = document.querySelector("[data-next-item]");
+      if (next) { event.preventDefault(); next.click(); }
+      return;
+    }
     var button = pick && scope.querySelector(pick);
     if (!button) return;
     event.preventDefault();

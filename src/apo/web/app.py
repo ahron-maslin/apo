@@ -2386,6 +2386,8 @@ def decisions_moved(project: str | None = None):
 def decision_detail(request: Request, decision_id: int, unverified: str | None = None, launch_error: str | None = None,
                     note_error: str | None = None, merged: str = "", into: str = "", merge_error: str = ""):
     conn = db.get_connection()
+    from_now = request.query_params.get("from") == "now"
+    next_item = db.now_next_item(conn, decision_id) if from_now else None
     decision = db.get_decision_request(conn, decision_id)
     if not decision:
         raise HTTPException(status_code=404, detail="Decision not found")
@@ -2405,6 +2407,8 @@ def decision_detail(request: Request, decision_id: int, unverified: str | None =
         {
             "active_nav": "decisions",
             "decision": decision,
+            "from_now": from_now, "next_item": next_item,
+            "after_answer": (f"/decisions/{next_item['id']}?from=now" if next_item else "/") if from_now else None,
             "connections": {"goal": links["goal"], "filed_by": linked.get(links["filed_by"]),
                             "workers": [linked[w] for w in links["workers"] if w in linked]},
             "merge": db.item_merge(conn, decision),

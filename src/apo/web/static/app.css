@@ -1555,3 +1555,5 @@ form.settings-body { padding: 0; margin: 0; }
   .history-item.has-check > div:not(.work-row-end) { grid-column: 2 / 4; grid-row: 2; }
   .history-item.has-check > .work-row-end { grid-column: 3; grid-row: 1; }
 }
+
+.breadcrumb-next { margin-left: auto; display: inline-flex; align-items: center; gap: var(--s-1); font-size: var(--fs-sm); }

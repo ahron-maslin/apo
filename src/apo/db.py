@@ -4236,6 +4236,17 @@ def _session_name(s: dict) -> str:
     return s.get("project_name") or os.path.basename((s.get("cwd") or "").rstrip("/")) or s["claude_session_id"][:8]
 
 
+def now_next_item(conn: sqlite3.Connection, decision_id: int) -> dict | None:
+    """The request after this one among those Now asks you about, in Now's order: where
+    answering an item opened from Now goes next. None after the last."""
+    lanes = now_queue(conn)
+    ids = list(dict.fromkeys(i["decision"]["id"] for lane in ("problems", "your_move", "asks")
+                             for i in lanes[lane] if i.get("decision")))
+    rest = ids[ids.index(decision_id) + 1:] if decision_id in ids else ids
+    nxt = next((i for i in rest if i != decision_id), None)
+    return {"id": nxt, "title": get_decision_request(conn, nxt)["title"]} if nxt else None
+
+
 def now_queue(conn: sqlite3.Connection, project_id: int | None = None) -> dict:
     """Lanes, each a list of items {key, kind, project_name, title, reason, since,
     effort, score, ...}: problems (faults only the human can recover), your_move

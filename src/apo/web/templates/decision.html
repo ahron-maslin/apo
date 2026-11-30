@@ -8,15 +8,24 @@
 {% set is_task = decision.kind == 'task' %}
 {% set is_wait = decision.kind == 'wait' %}
 <main id="main-content" class="page">
+  {% if after_answer %}{% set composer_next = after_answer %}{% endif %}
   <nav class="breadcrumb" aria-label="Breadcrumb">
-    {% set list_tab = "decisions" if decision.kind == "decision" else "work" %}
-    <a href="/projects/{{ list_tab }}">{{ list_tab | capitalize }}</a>
-    {{ icon("chevron-right") }}
-    {% if project_name %}
-      <a class="back-link" href="/projects/{{ decision.project_id }}/{{ list_tab }}">{{ project_name }}</a>
+    {% if from_now %}
+      <a href="/">Now</a>
       {{ icon("chevron-right") }}
+    {% else %}
+      {% set list_tab = "decisions" if decision.kind == "decision" else "work" %}
+      <a href="/projects/{{ list_tab }}">{{ list_tab | capitalize }}</a>
+      {{ icon("chevron-right") }}
+      {% if project_name %}
+        <a class="back-link" href="/projects/{{ decision.project_id }}/{{ list_tab }}">{{ project_name }}</a>
+        {{ icon("chevron-right") }}
+      {% endif %}
     {% endif %}
     <span aria-current="page">{{ ref(decision.id) }}</span>
+    {% if next_item %}
+      <a class="breadcrumb-next" href="/decisions/{{ next_item.id }}?from=now" data-next-item title="Next on Now: {{ next_item.title }}">Next: {{ ref(next_item.id) }}{{ next_item.title | truncate(40) }} {{ icon("arrow-right") }}</a>
+    {% endif %}
   </nav>
 
   <div class="detail-layout">
