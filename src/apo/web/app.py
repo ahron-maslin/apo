@@ -122,9 +122,10 @@ def _linked_sessions(conn, claude_session_ids) -> dict[str, dict]:
 
 
 def _profiled(command: str, claude_session_id: str) -> str:
-    """The terminal command, run in the session's own Claude profile when that isn't ~/.claude."""
+    """The terminal command, run in the session's own Claude profile when that is neither
+    ~/.claude nor this dashboard's own."""
     profile = claude_runtime.session_profile(claude_session_id)
-    if not profile or profile == Path.home() / ".claude":
+    if not profile or profile in (Path.home() / ".claude", claude_runtime.claude_config_dir()):
         return command
     head, joiner, tail = command.rpartition(" && ")
     return f"{head}{joiner}CLAUDE_CONFIG_DIR={shlex.quote(str(profile))} {tail}"
