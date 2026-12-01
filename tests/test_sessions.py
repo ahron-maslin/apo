@@ -6,6 +6,8 @@ its hook wrapper needs: never raise on a missing/unknown session, since the hook
 scripts calling these are wrapped in a fail-open contract (see tests/test_cli.py) and
 these are the layer underneath that contract.
 """
+from pathlib import Path
+
 from apo import db
 
 
@@ -31,6 +33,7 @@ def test_register_session_auto_registers_a_repo_when_none_matches(db_path, tmp_p
     nothing's filed a decision from that project yet."""
     conn = db.get_connection()
     cwd = str(tmp_path / "my-cool-project")
+    Path(cwd).mkdir()
 
     db.register_session(conn, "sess-1", cwd)
 
@@ -44,6 +47,7 @@ def test_register_session_auto_registers_a_repo_when_none_matches(db_path, tmp_p
 def test_register_session_auto_register_is_idempotent_across_resumes(db_path, tmp_path):
     conn = db.get_connection()
     cwd = str(tmp_path / "my-cool-project")
+    Path(cwd).mkdir()
 
     db.register_session(conn, "sess-1", cwd)
     db.register_session(conn, "sess-2", cwd)
@@ -59,6 +63,7 @@ def test_register_session_attaches_to_an_existing_same_name_project(db_path, tmp
     repo attaches to that project instead of creating a duplicate."""
     conn = db.get_connection()
     cwd = str(tmp_path / "acme")
+    Path(cwd).mkdir()
     existing_project = db.get_or_create_project(conn, "acme")
 
     db.register_session(conn, "sess-1", cwd)

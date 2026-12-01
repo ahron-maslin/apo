@@ -262,6 +262,7 @@ def test_reconcile_settles_a_session_whose_stop_hook_was_missed(db_path, tmp_pat
 
 def test_reconcile_registers_a_live_session_it_never_saw(db_path, tmp_path):
     conn = db.get_connection()
+    (tmp_path / "proj").mkdir()
     db.reconcile_live_sessions(conn, [
         {"pid": 7, "sessionId": "never-seen", "cwd": str(tmp_path / "proj"), "status": "waiting",
          "waitingFor": "permission prompt"},

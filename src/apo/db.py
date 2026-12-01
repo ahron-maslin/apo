@@ -5117,9 +5117,11 @@ def _auto_register_repository_for_cwd(
     forever just because nothing's filed a decision from that project yet. The folder
     is the git repository root when there is one (a session started in src/api is the
     repo's, and a worktree is its main repo's). Attaches to an existing same-name
-    project instead of making a duplicate. None for the home directory or above, and
-    for a folder of projects."""
-    if _is_home_or_above(cwd):
+    project instead of making a duplicate. None for the home directory or above, for a
+    folder of projects, and for a folder that isn't on disk: `claude agents` keeps
+    listing a background job from before its folder was moved, and registering that
+    cwd brought a relocated folder back as "Not found on disk"."""
+    if _is_home_or_above(cwd) or not os.path.isdir(cwd):
         return None
     folder = git_root(cwd) or cwd.rstrip("/")
     repository = find_repository_by_path(conn, folder)
