@@ -377,6 +377,39 @@ def test_the_renamed_folder_repro_writes_nothing_into_the_old_path(db_path, tmp_
     assert db.recent_sync_errors(conn, unresolved_only=True) == []
 
 
+def test_a_relocated_folder_does_not_come_back_when_a_stale_session_in_it_is_seen_again(db_path, tmp_path):
+    """Live incident (#471): the old dev folder was relocated, then reappeared as
+    "Not found on disk". A background job left from before the move is still listed by
+    `claude agents` with the old folder as its cwd; each time its session row was
+    re-registered, that cwd auto-registered the folder that no longer exists."""
+    conn, project, repo, decision_id, old, new = _renamed(tmp_path)
+    db.register_session(conn, "stale-job", str(old))
+    db.relocate_repository(conn, repo["id"], str(new))
+    db.session_end(conn, "stale-job", "process_gone")
+
+    db.reconcile_live_sessions(conn, [
+        {"id": "stalejob", "kind": "background", "sessionId": "stale-job", "cwd": str(old), "state": "blocked"},
+    ])
+
+    rows = conn.execute("SELECT id, local_path FROM repositories").fetchall()
+    assert [(r["id"], r["local_path"]) for r in rows] == [(repo["id"], str(new))]
+    assert db.missing_folders(conn) == []
+    session = conn.execute("SELECT project_id, repository_id FROM sessions "
+                           "WHERE claude_session_id = 'stale-job'").fetchone()
+    assert (session["project_id"], session["repository_id"]) == (project["id"], repo["id"])
+
+
+def test_a_session_seen_in_a_folder_that_is_not_on_disk_registers_nothing(db_path, tmp_path):
+    conn = db.get_connection()
+    gone = tmp_path / "x" / "gone"
+
+    db.register_session(conn, "nowhere", str(gone))
+    db.reconcile_live_sessions(conn, [{"sessionId": "moved-off", "cwd": str(gone), "status": "idle"}])
+
+    assert conn.execute("SELECT COUNT(*) FROM repositories").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 0
+
+
 def test_relocating_refuses_an_unknown_folder_a_missing_path_and_another_projects_folder(db_path, tmp_path):
     conn, project, repo, decision_id, old, new = _renamed(tmp_path)
     other = db.get_or_create_project(conn, "globex")
