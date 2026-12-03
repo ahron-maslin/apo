@@ -20,7 +20,7 @@ from typing import Iterable
 from apo import config
 
 
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 
 
 def data_version(conn: sqlite3.Connection) -> int:
@@ -697,6 +697,25 @@ _TABLES = """
             path TEXT NOT NULL,
             query TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS releases (
+            id INTEGER PRIMARY KEY,
+            project_id INTEGER NOT NULL,
+            repository_id INTEGER NOT NULL,
+            part TEXT NOT NULL,
+            previous_version TEXT,
+            version TEXT NOT NULL,
+            tag TEXT NOT NULL,
+            branches TEXT NOT NULL DEFAULT '[]',
+            notes TEXT,
+            status TEXT NOT NULL DEFAULT 'running',
+            steps TEXT NOT NULL DEFAULT '[]',
+            log TEXT,
+            error TEXT,
+            commit_sha TEXT,
+            created_at TEXT NOT NULL,
+            finished_at TEXT
         );
 """
 
@@ -3822,7 +3841,8 @@ def merge_projects(conn: sqlite3.Connection, from_project_id: int, into_project_
     for repo in conn.execute("SELECT * FROM repositories WHERE project_id = ?", (from_project_id,)).fetchall():
         twin = target_repos.get(_normalized_path(repo["local_path"]))
         if twin is not None:
-            for table, column in (("decision_requests", "repository_id"), ("sessions", "repository_id")):
+            for table, column in (("decision_requests", "repository_id"), ("sessions", "repository_id"),
+                                  ("releases", "repository_id")):
                 conn.execute(f"UPDATE {table} SET {column} = ? WHERE {column} = ?", (twin["id"], repo["id"]))
             conn.execute("DELETE FROM repositories WHERE id = ?", (repo["id"],))
             continue
@@ -3841,7 +3861,7 @@ def merge_projects(conn: sqlite3.Connection, from_project_id: int, into_project_
     sessions = conn.execute(
         "UPDATE sessions SET project_id = ? WHERE project_id = ?", (into_project_id, from_project_id)
     ).rowcount
-    for table in ("project_aliases", "outcomes", "standing_rules", "notifications", "events"):
+    for table in ("project_aliases", "outcomes", "standing_rules", "notifications", "events", "releases"):
         conn.execute(f"UPDATE {table} SET project_id = ? WHERE project_id = ?", (into_project_id, from_project_id))
     conn.execute("DELETE FROM projects WHERE id = ?", (from_project_id,))
     conn.commit()
@@ -6310,3 +6330,70 @@ def delete_attachment(conn: sqlite3.Connection, attachment_id: int) -> bool:
     conn.execute("DELETE FROM attachments WHERE id = ?", (attachment_id,))
     conn.commit()
     return True
+
+
+RELEASE_STATUSES = ("running", "done", "failed", "interrupted")
+
+
+def _release_row(row) -> dict | None:
+    if row is None:
+        return None
+    release = dict(row)
+    release["steps"] = json.loads(release["steps"] or "[]")
+    release["branches"] = json.loads(release["branches"] or "[]")
+    return release
+
+
+def create_release(
+    conn: sqlite3.Connection, project_id: int, repository_id: int, part: str, previous_version: str | None,
+    version: str, tag: str, steps: list[dict], branches: list[str] | None = None, notes: str | None = None,
+) -> int:
+    cur = conn.execute(
+        "INSERT INTO releases (project_id, repository_id, part, previous_version, version, tag, branches, notes, "
+        "steps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (project_id, repository_id, part, previous_version, version, tag, json.dumps(branches or []), notes,
+         json.dumps(steps), _now()),
+    )
+    conn.commit()
+    return cur.lastrowid
+
+
+_RELEASE_FIELDS = ("status", "steps", "log", "error", "commit_sha", "version", "previous_version", "tag", "finished_at")
+
+
+def update_release(conn: sqlite3.Connection, release_id: int, **fields) -> None:
+    unknown = set(fields) - set(_RELEASE_FIELDS)
+    if unknown:
+        raise ValueError(f"Not a release field: {', '.join(sorted(unknown))}")
+    if "steps" in fields:
+        fields["steps"] = json.dumps(fields["steps"])
+    if fields:
+        conn.execute(f"UPDATE releases SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?",
+                     (*fields.values(), release_id))
+        conn.commit()
+
+
+def get_release(conn: sqlite3.Connection, release_id: int) -> dict | None:
+    return _release_row(conn.execute("SELECT * FROM releases WHERE id = ?", (release_id,)).fetchone())
+
+
+def list_releases(conn: sqlite3.Connection, project_id: int, limit: int = 5) -> list[dict]:
+    return [_release_row(r) for r in conn.execute(
+        "SELECT * FROM releases WHERE project_id = ? ORDER BY id DESC LIMIT ?", (project_id, limit))]
+
+
+def running_release(conn: sqlite3.Connection, repository_id: int) -> dict | None:
+    return _release_row(conn.execute(
+        "SELECT * FROM releases WHERE repository_id = ? AND status = 'running' ORDER BY id DESC LIMIT 1",
+        (repository_id,)).fetchone())
+
+
+def interrupt_running_releases(conn: sqlite3.Connection) -> int:
+    """A release runs inside the dashboard, so one still marked running when the
+    dashboard starts was cut off by it stopping."""
+    cur = conn.execute(
+        "UPDATE releases SET status = 'interrupted', finished_at = ?, "
+        "error = 'The dashboard stopped while this release was running. Check the folder, then release again.' "
+        "WHERE status = 'running'", (_now(),))
+    conn.commit()
+    return cur.rowcount

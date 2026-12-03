@@ -1,5 +1,7 @@
 # How apo releases. `apo release check` shows what the next release would do.
-test = "PYTHONPATH=src {repo}/.venv/bin/python -m pytest -q"
+# Runs in a scratch checkout; {repo} is the project's folder, where the virtualenv is.
+# An absolute PYTHONPATH, so the CLI tests' subprocesses import this checkout too.
+test = 'PYTHONPATH="$PWD/src" {repo}/.venv/bin/python -m pytest -q'
 
 [version]
 # The version is read from the first file; every file gets the new one.

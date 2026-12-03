@@ -42,6 +42,17 @@
     } catch (e) {}
   }
 
+  // A page with something in flight (a running release) marks it [data-live-poll="ms"]
+  // and is refreshed that often until the mark goes.
+  function every() {
+    var fast = document.querySelector("[data-live-poll]");
+    return fast ? Number(fast.dataset.livePoll) || POLL_MS : POLL_MS;
+  }
+
+  function tick() {
+    setTimeout(function () { refresh().then(tick, tick); }, every());
+  }
+
   App.onChange(refresh);
-  setInterval(refresh, POLL_MS);
+  tick();
 })();

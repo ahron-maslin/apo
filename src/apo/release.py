@@ -8,6 +8,7 @@ Each published target is checked through apo's verify module, which has no "run 
 command" check.
 """
 import re
+import shlex
 import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -223,7 +224,7 @@ def tag_for(recipe: Recipe, version: str) -> str:
 def tests_to_run(recipe: Recipe, repo_path) -> str | None:
     """{repo} is the project's own folder, so a release worked in a scratch worktree
     can still use the virtualenv that lives there."""
-    return recipe.test.replace("{repo}", str(Path(repo_path).absolute())) if recipe.test else None
+    return recipe.test.replace("{repo}", shlex.quote(str(Path(repo_path).absolute()))) if recipe.test else None
 
 
 def target_check(target: Target, version: str) -> dict | None:

@@ -33,7 +33,7 @@ from starlette.responses import PlainTextResponse
 
 from urllib.parse import quote, urlencode, urlsplit
 
-from apo import changelog, claude_runtime, config, credentials, db, transcripts, verify
+from apo import changelog, claude_runtime, config, credentials, db, release, release_runner, transcripts, verify
 from apo.integrations import linear_client, sources
 
 # Registry of credential-backed providers: provider name -> validator taking the
@@ -314,6 +314,7 @@ def _end_streams_on_shutdown() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     _end_streams_on_shutdown()
+    db.interrupt_running_releases(db.get_connection())
     tasks = [asyncio.create_task(source_poll_loop()), asyncio.create_task(reconcile_loop()),
              asyncio.create_task(scheduled_resume_loop()), asyncio.create_task(changelog_loop())]
     yield
@@ -1109,6 +1110,7 @@ def project_page(request: Request, project_id: int, merged: str = "", into: str 
     return templates.TemplateResponse(request, "project_overview.html", {
         **ctx,
         "ready_to_merge": _ready_to_merge(conn, project_id, ctx["repositories"]),
+        "releasing": _releasing(conn, project_id, ctx["repositories"]),
         "merged": merged, "merged_into": into, "merge_error": merge_error,
         "items": [(lane, item) for lane in ("problems", "your_move", "asks", "in_transit", "review") for item in queue[lane]],
         "outcomes": db.list_outcomes(conn, project_id=project_id),
@@ -1173,6 +1175,30 @@ def _ready_to_merge(conn, project_id: int, folders: list[dict]) -> list[dict]:
     return found
 
 
+def _releasing(conn, project_id: int, folders: list[dict]) -> list[dict]:
+    """Each of the project's repositories that has a release recipe: its version now and
+    its latest release."""
+    seen: set[str] = set()
+    latest = db.list_releases(conn, project_id, limit=20)
+    found = []
+    for folder in folders:
+        root = db.git_root(folder["local_path"])
+        if root is None or os.path.realpath(root) in seen:
+            continue
+        seen.add(os.path.realpath(root))
+        entry = {"folder": folder, "current": None, "error": None,
+                 "last": next((r for r in latest if r["repository_id"] == folder["id"]), None)}
+        try:
+            recipe = release.load_recipe(folder["local_path"])
+            if recipe is None:
+                continue
+            entry["current"] = release.current_version(recipe, folder["local_path"])
+        except release.RecipeError as exc:
+            entry["error"] = str(exc)
+        found.append(entry)
+    return found
+
+
 def _project_folder(conn, project_id: int, repository_id: int) -> dict:
     folder = next((f for f in db.project_repositories(conn, project_id) if f["id"] == repository_id), None)
     if folder is None:
@@ -1204,6 +1230,52 @@ async def merge_branch_route(project_id: int, repository: int = Form(...), branc
         result["cleaned"] = await _clean_up_after_merge(conn, folder["local_path"], branch, finished=item is not None)
     _landing_cache.pop(project_id, None)
     return _merged_redirect(_safe_next(next, f"/projects/{project_id}#ready-to-merge"), result)
+
+
+@app.get("/projects/{project_id}/release")
+def release_form(request: Request, project_id: int, folder: int | None = None, part: str = "patch",
+                 release_error: str = ""):
+    """What a release of one of the project's folders would do, and the button that does it."""
+    conn = db.get_connection()
+    ctx = _project_context(conn, project_id, "overview")
+    folder_id = folder or (db.default_repository(conn, project_id) or {}).get("id")
+    if folder_id is None:
+        raise HTTPException(status_code=404, detail="This project has no folder to release from")
+    try:
+        page = release_runner.release_page(conn, project_id, folder_id, part)
+    except release_runner.ReleaseError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    return templates.TemplateResponse(request, "release_new.html", {
+        **ctx, **page, "part": page["plan"]["part"] if page["plan"] else part, "release_error": release_error,
+        "releases": [r for r in db.list_releases(conn, project_id) if r["repository_id"] == folder_id],
+    })
+
+
+@app.post("/projects/{project_id}/release")
+def start_release(project_id: int, folder: int = Form(...), part: str = Form("patch"), notes: str = Form(""),
+                  branches: list[str] = Form([])):
+    conn = db.get_connection()
+    _project_row(conn, project_id)
+    try:
+        release_id = release_runner.create(conn, project_id, folder, part=part, branches=branches, notes=notes)
+    except release_runner.ReleaseError as exc:
+        query = urlencode({"folder": folder, "part": part, "release_error": str(exc)})
+        return RedirectResponse(f"/projects/{project_id}/release?{query}", status_code=303)
+    release_runner.start(release_id)
+    return RedirectResponse(f"/releases/{release_id}", status_code=303)
+
+
+@app.get("/releases/{release_id}")
+def release_status_page(request: Request, release_id: int):
+    conn = db.get_connection()
+    row = db.get_release(conn, release_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="No such release")
+    folder = db.get_repository(conn, row["repository_id"])
+    return templates.TemplateResponse(request, "release.html", {
+        **_project_context(conn, row["project_id"], "overview"),
+        "release": row, "folder": dict(folder) if folder else None,
+    })
 
 
 async def _clean_up_after_merge(conn, path: str, branch: str, finished: bool = False) -> str:

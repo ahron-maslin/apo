@@ -1544,6 +1544,30 @@ form.settings-body { padding: 0; margin: 0; }
 .merge-repo { font-size: var(--fs-sm); font-weight: 600; margin: var(--s-3) 0 var(--s-2); color: var(--text-2); }
 .merge-more > summary { margin: var(--s-3) 0 var(--s-2); color: var(--text-2); }
 .merge-result { margin-top: var(--s-3); }
+
+.release-page { display: flex; flex-direction: column; gap: var(--s-5); max-width: 52rem; }
+.release-form { display: flex; flex-direction: column; gap: var(--s-5); }
+.release-block { display: flex; flex-direction: column; gap: var(--s-2); }
+.release-heading { font-size: var(--fs-sm); font-weight: 600; color: var(--text-2); margin: 0; }
+.release-parts { display: inline-flex; flex-wrap: wrap; gap: var(--s-2); }
+.release-parts a {
+  display: inline-flex; gap: var(--s-2); align-items: baseline; padding: var(--s-2) var(--s-3); border-radius: 8px;
+  border: 1px solid var(--border); color: var(--text-2); text-decoration: none; font-size: var(--fs-sm);
+}
+.release-parts a span { color: var(--text-3); font-size: var(--fs-xs); }
+.release-parts a[aria-current] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); color: var(--text); }
+.release-branches, .release-items, .release-commits, .release-problems, .release-history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); font-size: var(--fs-sm); }
+.release-commits { margin-top: var(--s-2); color: var(--text-2); }
+.release-plan { margin: 0; padding-left: 1.25rem; display: flex; flex-direction: column; gap: var(--s-1); font-size: var(--fs-sm); color: var(--text-2); }
+.release-problems .delivery { margin-top: 0; color: var(--tone); }
+.delivery.tone-danger { color: var(--danger); }
+.release-log {
+  margin: var(--s-2) 0 0; max-height: 28rem; overflow: auto; padding: var(--s-3); border-radius: 8px;
+  background: var(--surface-2); font-family: var(--font-mono); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.is-failed .step-marker { background: var(--danger-solid); border-color: var(--danger-solid); color: #fff; }
+.is-failed .step-marker .icon { display: block; }
+.timeline.release-steps li.is-failed .step-title { color: var(--danger); }
 @media (max-width: 640px) { .merge-item { flex-direction: column; } }
 
 /* On a phone the project tabs scroll sideways; the fade says there's more. */

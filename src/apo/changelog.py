@@ -126,11 +126,11 @@ def worktrees(path: str) -> list[dict]:
     return found
 
 
-def _checkout_of(path: str, branch: str) -> str | None:
+def checkout_of(path: str, branch: str) -> str | None:
     return next((w["path"] for w in worktrees(path) if w["branch"] == branch), None)
 
 
-def _blocked(default: str, checkout: str | None) -> str | None:
+def checkout_blocked(default: str, checkout: str | None) -> str | None:
     """Why a merge into checkout can't run now. Untracked files don't count: git refuses
     by itself if the merge would overwrite one."""
     if not checkout:
@@ -260,7 +260,7 @@ def mergeable_branches(path: str) -> dict:
             "worktree": checked_out.get(name), "command": merge_command(path, name, default, checkout), **state,
         })
     if any(not b["unrelated"] for b in listing["branches"]):
-        listing["blocked"] = _blocked(default, checkout)
+        listing["blocked"] = checkout_blocked(default, checkout)
     return listing
 
 
@@ -275,11 +275,11 @@ def branch_state(path: str, branch: str) -> dict | None:
     state = _pair_state(path, default_sha, branch_sha)
     if state is None:
         return None
-    checkout = _checkout_of(path, default)
+    checkout = checkout_of(path, default)
     mergeable = not state["in_default"] and not state["unrelated"]
     return {"branch": branch, "commit": branch_sha, "default_branch": default, "merged": state["in_default"],
             "checkout": checkout,
-            "blocked": _blocked(default, checkout) if mergeable else None,
+            "blocked": checkout_blocked(default, checkout) if mergeable else None,
             "command": merge_command(path, branch, default, checkout), **state}
 
 
@@ -287,12 +287,12 @@ def _merge_env() -> dict:
     return {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", "GIT_MERGE_AUTOEDIT": "no"}
 
 
-def _merge_in(checkout: str, branch: str, result: dict) -> dict:
+def _merge_in(checkout: str, branch: str, result: dict, message: str | None = None) -> dict:
     """git merge in checkout; on any failure, back out so the checkout is as it was."""
     branch_sha = _sha(checkout, f"refs/heads/{branch}")
     try:
-        out = subprocess.run(["git", "-C", checkout, "merge", "--no-edit", branch], capture_output=True,
-                             text=True, timeout=MERGE_TIMEOUT, env=_merge_env())
+        out = subprocess.run(["git", "-C", checkout, "merge", "--no-edit", *(["-m", message] if message else []), branch],
+                             capture_output=True, text=True, timeout=MERGE_TIMEOUT, env=_merge_env())
     except (OSError, subprocess.SubprocessError) as exc:
         out = subprocess.CompletedProcess([], 1, "", str(exc))
     if out.returncode == 0:
@@ -310,6 +310,16 @@ def _merge_in(checkout: str, branch: str, result: dict) -> dict:
         detail = (out.stderr or out.stdout).strip().splitlines()
         error = f"git merge failed: {detail[-1] if detail else 'no output'}"
     return {**result, "error": error, "conflicts": conflicts}
+
+
+def merge_into(checkout: str, branch: str, into: str) -> dict:
+    """Merge a local branch into whatever checkout has (a release's scratch checkout of
+    into, say), as the Merge button would; a failure is backed out."""
+    result = {"ok": False, "error": None, "branch": branch, "into": into, "checkout": checkout, "commit": None,
+              "fast_forward": False, "already": False, "conflicts": []}
+    if not branch or branch.startswith("-") or not _sha(checkout, f"refs/heads/{branch}"):
+        return {**result, "error": f"There's no local branch named {branch!r} to merge."}
+    return _merge_in(checkout, branch, result, message=f"Merge branch '{branch}'")
 
 
 def merge_branch(path: str, branch: str) -> dict:
@@ -334,9 +344,9 @@ def merge_branch(path: str, branch: str) -> dict:
     if _merge_base(path, default_sha, branch_sha) == "":
         return {**result, "error": f"{branch} has no history in common with {default}, so apo won't merge it. "
                                    f"Nothing was changed."}
-    checkout = _checkout_of(path, default)
+    checkout = checkout_of(path, default)
     if checkout:
-        blocked = _blocked(default, checkout)
+        blocked = checkout_blocked(default, checkout)
         if blocked:
             return {**result, "checkout": checkout, "error": blocked}
         return _merge_in(checkout, branch, {**result, "checkout": checkout})

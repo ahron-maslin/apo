@@ -1,0 +1,453 @@
+"""Runs a release the way a project's .apo/release.toml says, when you press Release.
+
+The ticked branches are merged, the version bumped, the release committed and the tests
+run in a scratch checkout of the release branch, so a step that fails leaves the branch
+as it was. Only when the tests pass does the branch move (a fast-forward, in the checkout
+that has it, which must be clean), the tag go on, and both get pushed in one atomic push.
+Then local installs, and last a dashboard restart, since the release runs inside the
+dashboard. Each step is recorded on the release's row as it goes, for its page.
+"""
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from apo import changelog, config, db, release
+
+GIT_TIMEOUT = 60
+FETCH_TIMEOUT = 60
+PUSH_TIMEOUT = 300
+TEST_TIMEOUT = 60 * 60
+INSTALL_TIMEOUT = 15 * 60
+LOG_LIMIT = 8000
+POLL_SECONDS = 2
+_SEP = "\x1f"
+_LABELS = {
+    "check": "Check the folder",
+    "merge": "Merge the ticked branches",
+    "prepare": "Bump the version and commit",
+    "test": "Run the tests",
+    "update": "Move {branch}",
+    "tag": "Tag the release",
+    "push": "Push to {remote}",
+    "install": "Install locally",
+}
+
+
+class ReleaseError(Exception):
+    """Why a release can't start."""
+
+
+class _Stop(Exception):
+    """Why a running release stopped, in words for its page."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _git_env() -> dict:
+    return {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", "GIT_MERGE_AUTOEDIT": "no"}
+
+
+def _git(path, *args: str, timeout: float = GIT_TIMEOUT) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=timeout, env=_git_env())
+    except (OSError, subprocess.SubprocessError) as exc:
+        return subprocess.CompletedProcess([], 1, "", str(exc))
+
+
+def _last_line(out: subprocess.CompletedProcess) -> str:
+    lines = [line for line in (out.stderr or out.stdout or "").strip().splitlines() if line.strip()]
+    return lines[-1].strip() if lines else "no output"
+
+
+def _sha(path, ref: str) -> str | None:
+    out = _git(path, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else None
+
+
+def _is_ancestor(path, commit: str, of: str) -> bool:
+    return _git(path, "merge-base", "--is-ancestor", commit, of).returncode == 0
+
+
+def _folder(conn, project_id: int, repository_id: int) -> dict:
+    folder = next((f for f in db.project_repositories(conn, project_id) if f["id"] == repository_id), None)
+    if folder is None:
+        raise ReleaseError("That folder isn't one of this project's.")
+    return folder
+
+
+def preflight(path: str, recipe: release.Recipe, tag: str | None, fetch: bool = False) -> list[str]:
+    """What stops a release from this folder now. fetch first asks the remote, so
+    "behind" is current rather than as of the last fetch."""
+    branch = recipe.branch
+    local = _sha(path, f"refs/heads/{branch}")
+    if not local:
+        return [f"There's no {branch} branch here to release from."]
+    problems = []
+    blocked = changelog.checkout_blocked(branch, changelog.checkout_of(path, branch))
+    if blocked:
+        problems.append(blocked)
+    if fetch:
+        out = _git(path, "fetch", "--quiet", "--tags", recipe.remote, branch, timeout=FETCH_TIMEOUT)
+        if out.returncode != 0:
+            problems.append(f"Couldn't fetch from {recipe.remote}: {_last_line(out)}")
+    remote = _sha(path, f"refs/remotes/{recipe.remote}/{branch}")
+    if remote and not _is_ancestor(path, remote, local):
+        problems.append(f"{branch} is behind {recipe.remote}/{branch}: pull first, then release.")
+    if tag and _sha(path, f"refs/tags/{tag}"):
+        problems.append(f"The tag {tag} already exists. Delete it, or release a bigger bump.")
+    return problems
+
+
+def _items_in(conn, project_id: int, subjects: list[str], branches=()) -> list[dict]:
+    """The project's items a release carries: those its commits name (#N), and those whose
+    branch it merges."""
+    found: dict[int, dict] = {}
+    for subject in subjects:
+        for ref in re.findall(r"#(\d+)\b", subject):
+            item = db.get_decision_request(conn, int(ref))
+            if item and item["project_id"] == project_id:
+                found.setdefault(item["id"], {"id": item["id"], "title": item["title"]})
+    merged = [m.group(1) for m in (re.match(r"Merge branch '([^']+)'", s) for s in subjects) if m]
+    for item in db.items_by_branch(conn, project_id, [*merged, *branches]).values():
+        found.setdefault(item["id"], {"id": item["id"], "title": item["title"]})
+    return [found[key] for key in sorted(found)]
+
+
+def shipping(conn, project_id: int, path: str, recipe: release.Recipe) -> dict:
+    """What the branch has that the last release tag doesn't."""
+    branch_ref = f"refs/heads/{recipe.branch}"
+    out = _git(path, "describe", "--tags", "--abbrev=0", f"--match={recipe.tag.replace('{version}', '*')}", branch_ref)
+    since = out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else None
+    log = _git(path, "log", f"{since}..{branch_ref}" if since else branch_ref, "--max-count=300",
+               f"--format=%h{_SEP}%p{_SEP}%s")
+    rows = [line.split(_SEP) for line in log.stdout.splitlines() if line.count(_SEP) == 2] if log.returncode == 0 else []
+    return {
+        "since": since,
+        "commits": [{"short": short, "subject": subject} for short, parents, subject in rows if len(parents.split()) < 2],
+        "items": _items_in(conn, project_id, [subject for _, _, subject in rows]),
+    }
+
+
+def default_notes(items: list[dict], commits: list[dict]) -> str:
+    if items:
+        return "\n".join(f"- {i['title']} (#{i['id']})" for i in items)
+    return "\n".join(f"- {c['subject']}" for c in commits[:30])
+
+
+def _with(items: list[dict], more: list[dict]) -> list[dict]:
+    found = {i["id"]: i for i in [*items, *more]}
+    return [found[key] for key in sorted(found)]
+
+
+def release_page(conn, project_id: int, repository_id: int, part: str = "patch") -> dict:
+    """Everything the Release page shows before you press it. Reads only: no fetch."""
+    folder = _folder(conn, project_id, repository_id)
+    path = folder["local_path"]
+    page = {"folder": folder, "recipe": None, "error": None, "plan": None, "parts": {}, "problems": [],
+            "shipping": None, "ready": [], "notes": "", "running": db.running_release(conn, folder["id"])}
+    try:
+        recipe = release.load_recipe(path)
+        if recipe is None:
+            return page
+        page["recipe"] = recipe
+        page["plan"] = plan = release.plan(recipe, path, part if part in release.PARTS else "patch")
+    except release.RecipeError as exc:
+        page["error"] = str(exc)
+        return page
+    page["parts"] = {p: release.next_version(plan["current"], p) for p in release.PARTS}
+    page["problems"] = preflight(path, recipe, plan["tag"])
+    page["shipping"] = shipping(conn, project_id, path, recipe)
+    branches = [b for b in changelog.mergeable_branches(path)["branches"] if not b["unrelated"]]
+    items = db.items_by_branch(conn, project_id, [b["branch"] for b in branches])
+    page["ready"] = [{**b, "item": items.get(b["branch"])} for b in branches]
+    finished = [b["item"] for b in page["ready"] if b["item"]]
+    page["notes"] = default_notes(_with(page["shipping"]["items"], finished), page["shipping"]["commits"])
+    return page
+
+
+def _steps(recipe: release.Recipe, branches: list[str]) -> list[dict]:
+    keys = ["check", *(["merge"] if branches else []), "prepare", "test", "update", "tag", "push"]
+    if any(t.kind == "local-install" for t in recipe.targets):
+        keys.append("install")
+    return [{"key": key, "label": _LABELS[key].format(branch=recipe.branch, remote=recipe.remote),
+             "status": "pending", "detail": None} for key in keys]
+
+
+def create(conn, project_id: int, repository_id: int, part: str = "patch", branches=(),
+           notes: str | None = None) -> int:
+    """Record a release about to run. Refuses in a preview (its folders are stand-ins, but
+    the remote is real) and while this folder has one running."""
+    if config.is_preview():
+        raise ReleaseError("This is a preview dashboard, working on copies: release from the real one.")
+    folder = _folder(conn, project_id, repository_id)
+    running = db.running_release(conn, folder["id"])
+    if running:
+        raise ReleaseError(f"Release {running['version']} of this folder is still running.")
+    path = folder["local_path"]
+    try:
+        recipe = release.load_recipe(path)
+        if recipe is None:
+            raise ReleaseError(f"There's no {release.RECIPE_PATH} in {path}.")
+        plan = release.plan(recipe, path, part)
+    except release.RecipeError as exc:
+        raise ReleaseError(str(exc)) from None
+    branches = [b for b in dict.fromkeys(branches or ()) if b]
+    if notes is None:
+        shipped = shipping(conn, project_id, path, recipe)
+        notes = default_notes(_with(shipped["items"], _items_in(conn, project_id, [], branches)), shipped["commits"])
+    notes = notes.replace("\r\n", "\n").strip()
+    return db.create_release(conn, project_id, folder["id"], plan["part"], plan["current"], plan["next"], plan["tag"],
+                             steps=_steps(recipe, branches), branches=branches, notes=notes or None)
+
+
+def start(release_id: int) -> None:
+    threading.Thread(target=run, args=(release_id,), name=f"apo-release-{release_id}", daemon=True).start()
+
+
+class _Job:
+    def __init__(self, conn, row: dict):
+        self.conn, self.id, self.steps = conn, row["id"], row["steps"]
+        self.current: str | None = None
+        self.log = ""
+
+    def save(self, **fields) -> None:
+        db.update_release(self.conn, self.id, steps=self.steps, **fields)
+
+    def _step(self, key: str) -> dict:
+        step = next((s for s in self.steps if s["key"] == key), None)
+        if step is None:
+            step = {"key": key, "label": _LABELS[key], "status": "pending", "detail": None}
+            self.steps.append(step)
+        return step
+
+    def begin(self, key: str) -> None:
+        self.current = key
+        self._step(key)["status"] = "running"
+        self.save()
+
+    def done(self, detail: str | None = None, status: str = "done") -> None:
+        step = self._step(self.current)
+        step["status"], step["detail"] = status, detail
+        self.save()
+
+    def output(self, text: str) -> None:
+        self.log = text[-LOG_LIMIT:]
+        self.save(log=self.log)
+
+    def fail(self, error: str) -> None:
+        if self.current:
+            self._step(self.current)["status"] = "failed"
+        self.save(status="failed", error=error, finished_at=_now())
+
+
+def _scratch_checkout(path: str, commit: str) -> tuple[str, str]:
+    scratch = tempfile.mkdtemp(prefix="apo-release-")
+    checkout = os.path.join(scratch, "checkout")
+    out = _git(path, "worktree", "add", "--quiet", "--detach", checkout, commit)
+    if out.returncode != 0:
+        shutil.rmtree(scratch, ignore_errors=True)
+        raise _Stop(f"Couldn't make a scratch checkout: {_last_line(out)}")
+    return scratch, checkout
+
+
+def _remove_scratch(path: str, scratch: str) -> None:
+    _git(path, "worktree", "remove", "--force", os.path.join(scratch, "checkout"))
+    _git(path, "worktree", "prune")
+    shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _read_tail(log_path: str) -> str:
+    with open(log_path, "rb") as log:
+        log.seek(0, os.SEEK_END)
+        log.seek(max(0, log.tell() - LOG_LIMIT * 4))
+        return log.read().decode("utf-8", errors="replace")[-LOG_LIMIT:]
+
+
+def _stop_process(proc: subprocess.Popen) -> None:
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGTERM)
+        else:
+            proc.kill()
+    except OSError:
+        pass
+
+
+def _run_tests(command: str, cwd: str, job: _Job) -> int:
+    """The recipe's test command, through the shell, saving its output to the release as
+    it runs. apo's own settings stay out of its environment, so a project's tests (apo's
+    included) can't reach the live data."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("APO_")}
+    fd, log_path = tempfile.mkstemp(prefix="apo-release-", suffix=".log")
+    try:
+        with os.fdopen(fd, "ab") as sink:
+            proc = subprocess.Popen(command, shell=True, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=sink,
+                                    stderr=subprocess.STDOUT, start_new_session=os.name == "posix")
+        started = time.monotonic()
+        while True:
+            try:
+                code = proc.wait(timeout=POLL_SECONDS)
+                break
+            except subprocess.TimeoutExpired:
+                job.output(_read_tail(log_path))
+                if time.monotonic() - started > TEST_TIMEOUT:
+                    _stop_process(proc)
+                    proc.wait()
+                    job.output(_read_tail(log_path))
+                    raise _Stop(f"The tests ran past {TEST_TIMEOUT // 60} minutes and were stopped. "
+                                f"Nothing was tagged or pushed.") from None
+        job.output(_read_tail(log_path))
+        return code
+    finally:
+        os.unlink(log_path)
+
+
+def _last_output_line(text: str) -> str | None:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1][:200] if lines else None
+
+
+def _restart_dashboard(venv: Path) -> None:
+    """Restart the dashboard this release ran in, from the copy just installed. Detached,
+    and after a pause, so the release's page can say it's done first."""
+    if os.name != "posix":
+        return
+    apo_bin = venv / "bin" / "apo"
+    apo = shlex.quote(str(apo_bin)) if apo_bin.exists() else "apo"
+    subprocess.Popen(["sh", "-c", f"sleep 3; {apo} dashboard stop; {apo} dashboard start"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+
+
+def run(release_id: int) -> None:
+    conn = db.get_connection()
+    row = db.get_release(conn, release_id)
+    if row is None or row["status"] != "running":
+        return
+    job = _Job(conn, row)
+    folder = db.get_repository(conn, row["repository_id"])
+    path = folder["local_path"] if folder else None
+    scratch = None
+    try:
+        job.begin("check")
+        if path is None:
+            raise _Stop("This release's folder isn't registered any more.")
+        recipe = release.load_recipe(path)
+        if recipe is None:
+            raise _Stop(f"There's no {release.RECIPE_PATH} here any more.")
+        problems = preflight(path, recipe, row["tag"], fetch=True)
+        if problems:
+            raise _Stop(" ".join(problems))
+        branch = recipe.branch
+        base = _sha(path, f"refs/heads/{branch}")
+        job.done()
+
+        job.begin("merge" if row["branches"] else "prepare")
+        scratch, checkout = _scratch_checkout(path, base)
+        if row["branches"]:
+            for name in row["branches"]:
+                merged = changelog.merge_into(checkout, name, branch)
+                if not merged["ok"]:
+                    raise _Stop(merged["error"])
+            job.done(", ".join(row["branches"]))
+            job.begin("prepare")
+            recipe = release.load_recipe(checkout) or recipe
+        current = release.current_version(recipe, checkout)
+        version = release.next_version(current, row["part"])
+        tag = release.tag_for(recipe, version)
+        if (version, tag) != (row["version"], row["tag"]):
+            if _sha(path, f"refs/tags/{tag}"):
+                raise _Stop(f"The tag {tag} already exists. Delete it, or release a bigger bump.")
+            job.save(previous_version=current, version=version, tag=tag)
+        files = release.bump_version(recipe, checkout, version)
+        notes = row["notes"]
+        _git(checkout, "add", "--", *files)
+        out = _git(checkout, "commit", "--quiet", "-m", f"Release {version}" + (f"\n\n{notes}" if notes else ""))
+        if out.returncode != 0:
+            raise _Stop(f"Couldn't commit the version bump: {_last_line(out)}")
+        release_sha = _sha(checkout, "HEAD")
+        job.done(f"{current} → {version} in {', '.join(files)}")
+
+        job.begin("test")
+        command = release.tests_to_run(recipe, path)
+        if not command:
+            job.done("The recipe has no test command.", status="skipped")
+        else:
+            code = _run_tests(command, checkout, job)
+            if code != 0:
+                raise _Stop(f"The tests failed (exit {code}). Nothing was tagged or pushed, and {branch} is as it was.")
+            job.done(_last_output_line(job.log))
+
+        job.begin("update")
+        main_checkout = changelog.checkout_of(path, branch)
+        if main_checkout:
+            blocked = changelog.checkout_blocked(branch, main_checkout)
+            if blocked:
+                raise _Stop(f"{blocked} Nothing was tagged or pushed.")
+            out = _git(main_checkout, "merge", "--ff-only", "--quiet", release_sha)
+        else:
+            out = _git(path, "update-ref", "-m", f"release {version}", f"refs/heads/{branch}", release_sha, base)
+        if out.returncode != 0:
+            raise _Stop(f"{branch} changed while the release was being prepared, so it wasn't moved. "
+                        f"Nothing was tagged or pushed; release again.")
+        job.done(f"{branch} is at {release_sha[:7]}")
+
+        job.begin("tag")
+        out = _git(path, "tag", "-a", tag, "-m", version + (f"\n\n{notes}" if notes else ""), release_sha)
+        if out.returncode != 0:
+            raise _Stop(f"Couldn't tag {tag}: {_last_line(out)}. {branch} has the release commit; tag and push it by hand.")
+        job.done(tag)
+
+        job.begin("push")
+        out = _git(path, "push", "--atomic", "--quiet", recipe.remote, f"refs/heads/{branch}:refs/heads/{branch}",
+                   f"refs/tags/{tag}:refs/tags/{tag}", timeout=PUSH_TIMEOUT)
+        if out.returncode != 0:
+            raise _Stop(f"The push failed: {_last_line(out)}. {branch} and {tag} are ready here; push them with "
+                        f"git push --atomic {recipe.remote} {branch} {tag}")
+        job.done(f"{branch} and {tag}" + (f"; the tag starts {recipe.workflow}" if recipe.workflow else ""))
+
+        installs = [t for t in recipe.targets if t.kind == "local-install"]
+        if installs:
+            job.begin("install")
+            for target in installs:
+                label = release.target_label(target)
+                try:
+                    out = subprocess.run(release.install_command(target, path, tag), capture_output=True, text=True,
+                                         errors="replace", timeout=INSTALL_TIMEOUT)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    raise _Stop(f"Couldn't install into {label}: {exc}. The release itself is pushed.") from None
+                job.output(f"{job.log}\n{out.stdout}{out.stderr}")
+                if out.returncode != 0:
+                    raise _Stop(f"Installing into {label} failed: {_last_line(out)}. The release itself is pushed.")
+                if release.installed_version(target) != version:
+                    raise _Stop(f"{label} doesn't have {version} after installing. The release itself is pushed.")
+            job.done(", ".join(release.target_label(t) for t in installs))
+
+        job.save(status="done", commit_sha=release_sha, finished_at=_now())
+        db.record_event(conn, verb="release.published", actor="human", project_id=row["project_id"],
+                        summary=f"Released {version} ({tag})")
+    except (_Stop, release.RecipeError) as stop:
+        job.fail(str(stop))
+    except Exception as exc:  # noqa: BLE001 - a release must end up failed, never stuck running
+        job.fail(f"The release stopped unexpectedly: {exc}")
+    finally:
+        if scratch:
+            _remove_scratch(path, scratch)
+    final = db.get_release(conn, release_id)
+    if final["status"] == "failed":
+        db.record_event(conn, verb="release.failed", actor="human", project_id=row["project_id"], importance=2,
+                        summary=f"Release {final['version']} failed: {final['error']}")
+        return
+    restart = next((t for t in recipe.targets if t.kind == "local-install" and t.restart_dashboard), None)
+    if restart:
+        _restart_dashboard(Path(restart.venv).expanduser())

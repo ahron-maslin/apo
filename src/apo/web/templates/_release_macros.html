@@ -1,0 +1,16 @@
+{% macro release_title(r) -%}
+{%- if r.status == "done" -%}Released {{ r.version }}
+{%- elif r.status == "running" -%}Releasing {{ r.version }}
+{%- elif r.status == "interrupted" -%}Release {{ r.version }} was cut off
+{%- else -%}Release {{ r.version }} failed
+{%- endif -%}
+{%- endmacro %}
+
+{% macro release_badge(r) -%}
+{%- set tone = {"done": "success", "running": "info", "failed": "danger", "interrupted": "warning"}.get(r.status, "neutral") -%}
+<span class="badge tone-{{ tone }}"><span class="dot"></span>{{ {"done": "Done", "running": "Running", "failed": "Failed", "interrupted": "Cut off"}.get(r.status, r.status) }}</span>
+{%- endmacro %}
+
+{% macro release_line(r) -%}
+<a href="/releases/{{ r.id }}">{{ release_title(r) }}</a> · <time datetime="{{ r.created_at }}" title="{{ r.created_at | stamp }}">{{ r.created_at | ago }}</time>
+{%- endmacro %}

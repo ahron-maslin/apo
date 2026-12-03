@@ -1,0 +1,111 @@
+{% extends "projects_shell.html" %}
+{% from "_macros.html" import icon, ref %}
+{% from "_release_macros.html" import release_line %}
+
+{% block tab %}
+<div class="release-page">
+  <section class="section" aria-labelledby="release-heading">
+    <div class="section-head">
+      <h2 class="section-title" id="release-heading">Release</h2>
+      <span class="hint">{{ folder.local_path | home }}</span>
+    </div>
+
+    {% if release_error %}<p class="delivery tone-danger">{{ icon("alert") }}<span>{{ release_error }}</span></p>{% endif %}
+
+    {% if error %}
+      <p class="delivery tone-danger">{{ icon("alert") }}<span><code>.apo/release.toml</code>: {{ error }}</span></p>
+    {% elif not recipe %}
+      <p class="delivery">{{ icon("info") }}<span>This folder has no <code>.apo/release.toml</code> saying how it releases.
+        The <a href="/guide#releases">guide</a> shows what goes in one.</span></p>
+    {% else %}
+      {% if running %}
+        <p class="delivery">{{ icon("info") }}<span>{{ release_line(running) }}. A folder releases one at a time.</span></p>
+      {% endif %}
+
+      <form method="post" action="/projects/{{ p.id }}/release" class="release-form">
+        <input type="hidden" name="folder" value="{{ folder.id }}">
+        <input type="hidden" name="part" value="{{ part }}">
+
+        <div class="release-block">
+          <h3 class="release-heading">Version</h3>
+          <nav class="release-parts" aria-label="Which part to bump">
+            {% for name, version in parts.items() %}
+              <a href="?folder={{ folder.id }}&part={{ name }}"{% if name == part %} aria-current="true"{% endif %}><strong>{{ version }}</strong> <span>{{ name }}</span></a>
+            {% endfor %}
+          </nav>
+          <p class="field-hint">Now {{ plan.current }}{% if shipping.since %}; the last release was tagged {{ shipping.since }}{% endif %}.</p>
+        </div>
+
+        {% if ready %}
+        <div class="release-block">
+          <h3 class="release-heading">Merge first</h3>
+          <ul class="release-branches">
+            {% for b in ready %}
+              <li><label class="inline-check"><input type="checkbox" name="branches" value="{{ b.branch }}"{% if b.item %} checked{% endif %}>
+                <code>{{ b.branch }}</code>{% if b.item %} <a href="/decisions/{{ b.item.id }}">{{ ref(b.item.id) }}{{ b.item.title }}</a>{% endif %}
+                <span class="muted">{{ b.ahead }} commit{{ "s" if b.ahead != 1 }}{% if b.conflicts %} · likely to conflict in {{ b.conflicts | join(", ") }}{% endif %}</span></label></li>
+            {% endfor %}
+          </ul>
+          <p class="field-hint">Ticked branches with finished work are merged into the release. A conflict stops it.</p>
+        </div>
+        {% endif %}
+
+        <div class="release-block">
+          <h3 class="release-heading">What ships</h3>
+          {% if shipping["items"] %}
+            <ul class="release-items">
+              {% for i in shipping["items"] %}<li><a href="/decisions/{{ i.id }}">{{ ref(i.id) }}{{ i.title }}</a></li>{% endfor %}
+            </ul>
+          {% endif %}
+          {% if shipping.commits %}
+            <details class="disclosure">
+              <summary>{{ shipping.commits | length }} commit{{ "s" if shipping.commits | length != 1 }} since {{ shipping.since or "the start" }}</summary>
+              <ul class="release-commits">
+                {% for c in shipping.commits %}<li><code>{{ c.short }}</code> {{ c.subject }}</li>{% endfor %}
+              </ul>
+            </details>
+          {% elif not shipping["items"] %}
+            <p class="field-hint">Nothing new on {{ plan.branch }} since {{ shipping.since or "the start" }}{% if ready %}, apart from the branches above{% endif %}.</p>
+          {% endif %}
+          <label class="field-label" for="release-notes">Release notes</label>
+          <textarea id="release-notes" class="textarea" name="notes" rows="{{ [notes.count("\n") + 2, 4] | max }}">{{ notes }}</textarea>
+          <p class="field-hint">They go in the release commit and the tag.</p>
+        </div>
+
+        <div class="release-block">
+          <h3 class="release-heading">What it does</h3>
+          <ol class="release-plan">
+            <li>Checks that {{ plan.branch }} has no uncommitted changes and isn't behind {{ plan.remote }}/{{ plan.branch }}</li>
+            {% if ready %}<li>Merges the ticked branches</li>{% endif %}
+            <li>Sets the version to {{ plan.next }} in {{ plan.files | join(", ") }} and commits “Release {{ plan.next }}”</li>
+            {% if plan.test %}<li>Runs <code>{{ plan.test }}</code></li>{% else %}<li>Runs no tests: the recipe has no <code>test</code></li>{% endif %}
+            <li>Moves {{ plan.branch }} to the release, tags it {{ plan.tag }}, and pushes both to {{ plan.remote }}{% if plan.workflow %}, which starts <code>{{ plan.workflow }}</code>{% endif %}</li>
+            {% for t in plan.targets if t.install %}
+              <li>Installs {{ plan.tag }} into {{ t.label | replace("Installed copy: ", "") }}{% if t.restart_dashboard %}, then restarts this dashboard{% endif %}</li>
+            {% endfor %}
+          </ol>
+          {% set published = plan.targets | selectattr("check") | list %}
+          {% if published %}<p class="field-hint">Lands on {{ published | map(attribute="label") | join(", ") }}.</p>{% endif %}
+          <p class="field-hint">Everything up to the push happens in a scratch checkout: if a step fails, {{ plan.branch }} is left as it was.</p>
+        </div>
+
+        {% if problems %}
+          <ul class="release-problems">
+            {% for problem in problems %}<li class="delivery tone-warning">{{ icon("alert") }}<span>{{ problem }}</span></li>{% endfor %}
+          </ul>
+        {% endif %}
+        <div><button type="submit" class="btn btn--primary"{% if problems or running %} disabled{% endif %}>Release {{ plan.next }}</button></div>
+      </form>
+    {% endif %}
+  </section>
+
+  {% if releases %}
+  <section class="section" aria-labelledby="releases-heading">
+    <div class="section-head"><h2 class="section-title" id="releases-heading">Earlier releases</h2></div>
+    <ul class="release-history">
+      {% for r in releases %}<li>{{ release_line(r) }}</li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

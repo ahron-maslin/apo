@@ -504,6 +504,24 @@ A project says how it releases in `.apo/release.toml`, a file in its repo: where
 - **A local install:** installs the release's tag from the repo into its virtualenv, along with any dependencies the release added. `restart_dashboard = true` restarts apo's dashboard afterwards; apo's own recipe uses it.
 - **Where it's pushed:** `branch` (default `main`) and `remote` (default `origin`).
 
+### The Release button
+
+A project with a recipe has a **Release** section on its Overview: the version now, the latest release, and **Release…**. The release page shows what would happen before anything does:
+
+- **Version:** patch, minor or major, each with the version it makes.
+- **Merge first:** branches with work the main branch doesn't have yet. Those whose item is finished come ticked.
+- **What ships:** the items and commits since the last release tag, and release notes made from them. Edit the notes as you like: they go in the release commit and the tag.
+- **What it does:** the exact test command, the tag, where it pushes, and any local install.
+
+The button waits while the main branch has uncommitted changes, is behind its remote, or the tag already exists, and says which. Pressing it opens the release's own page, which follows each step as it runs, with the test output:
+
+1. Checks the folder again, fetching from the remote first.
+2. In a scratch checkout of the main branch: merges the ticked branches, sets the new version, commits "Release X.Y.Z" with the notes, and runs the tests.
+3. Only if the tests pass: moves the main branch to that commit (where it's checked out, which must still be clean), tags it, and pushes the branch and the tag together, so the remote gets both or neither.
+4. Installs into each local virtualenv, then restarts the dashboard if the recipe asks.
+
+Up to the push, a failed step leaves the main branch exactly as it was: nothing is merged, tagged or pushed. A folder releases one at a time, and a preview dashboard never releases. If the dashboard stops mid-release, the release shows as cut off.
+
 ## For agents
 
 Every session that has the `apo` MCP server gets apo's instructions in its system prompt: when to file a decision or an action, how goals and tasks work, that its own checklist is mirrored automatically, and to work from the project's folder. The tools:

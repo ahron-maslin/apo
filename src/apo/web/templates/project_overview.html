@@ -85,6 +85,31 @@
     </section>
     {% endif %}
 
+    {% if releasing %}
+    {% from "_release_macros.html" import release_line %}
+    <section class="section" id="release" aria-labelledby="release-heading">
+      <div class="section-head">
+        <h2 class="section-title" id="release-heading">Release</h2>
+        <span class="hint">As each folder's .apo/release.toml says</span>
+      </div>
+      <ul class="history-list surface merge-list">
+        {% for r in releasing %}
+          <li class="merge-item">
+            <div class="merge-main">
+              <div class="merge-name">
+                {% if r.current %}Version <strong>{{ r.current }}</strong>{% else %}No version{% endif %}
+                {% if releasing | length > 1 %}<span class="muted">{{ r.folder.local_path | home }}</span>{% endif %}
+              </div>
+              {% if r.last %}<div class="now-reason">{{ release_line(r.last) }}</div>{% endif %}
+              {% if r.error %}<div class="merge-conflicts">{{ icon("alert") }}{{ r.error }}</div>{% endif %}
+            </div>
+            <a class="btn btn--secondary btn--sm" href="/projects/{{ p.id }}/release?folder={{ r.folder.id }}">Release…</a>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+
     {% if rule_suggestion %}
       <p class="surface rule-nudge">{{ icon("bulb") }}<span>You accepted the agent's suggestion on {{ rule_suggestion.accepted }} of {{ rule_suggestion.answered }} decisions here lately. <a href="/projects/{{ p.id }}/settings#rules">Make it a standing rule</a></span></p>
     {% endif %}

@@ -1,0 +1,51 @@
+{% extends "projects_shell.html" %}
+{% from "_macros.html" import icon %}
+{% from "_release_macros.html" import release_title, release_badge %}
+
+{% block tab %}
+<div class="release-page" data-live-region="release">
+  {% set r = release %}
+  {% if r.status == "running" %}<span data-live-poll="2000" hidden></span>{% endif %}
+  <section class="section" aria-labelledby="release-heading">
+    <div class="section-head">
+      <h2 class="section-title" id="release-heading">{{ release_title(r) }}</h2>
+      {{ release_badge(r) }}
+      <span class="hint">{{ r.previous_version }} → {{ r.version }} · {{ r.tag }}{% if folder %} · {{ folder.local_path | home }}{% endif %}</span>
+    </div>
+
+    {% if r.error %}<p class="delivery tone-danger">{{ icon("alert") }}<span>{{ r.error }}</span></p>{% endif %}
+    {% if r.status == "done" %}
+      <p class="delivery">{{ icon("check-circle") }}<span>Released {{ r.version }}: pushed {{ r.tag }}{% if r.commit_sha %} at <code>{{ r.commit_sha[:7] }}</code>{% endif %}.</span></p>
+    {% endif %}
+
+    <ol class="timeline release-steps">
+      {% for s in r.steps %}
+        <li class="{{ {'done': 'is-done', 'skipped': 'is-done', 'running': 'is-current', 'failed': 'is-failed'}.get(s.status, '') }}">
+          <span class="step-marker">{{ icon("x" if s.status == "failed" else "check") }}</span>
+          <div>
+            <div class="step-title">{{ s.label }}{% if s.status == "skipped" %} <span class="muted">(skipped)</span>{% endif %}</div>
+            {% if s.detail %}<div class="step-meta">{{ s.detail }}</div>{% endif %}
+          </div>
+        </li>
+      {% endfor %}
+    </ol>
+
+    <p class="field-hint">Started <time datetime="{{ r.created_at }}">{{ r.created_at | stamp }}</time>{% if r.finished_at %}, finished <time datetime="{{ r.finished_at }}">{{ r.finished_at | stamp }}</time>{% endif %}.
+      <a href="/projects/{{ r.project_id }}/release?folder={{ r.repository_id }}">Release page</a></p>
+  </section>
+
+  {% if r.log %}
+  <details class="section disclosure" id="release-output"{% if r.status in ("running", "failed") %} open{% endif %}>
+    <summary>Output</summary>
+    <pre class="release-log">{{ r.log }}</pre>
+  </details>
+  {% endif %}
+
+  {% if r.notes %}
+  <details class="section disclosure" id="release-notes">
+    <summary>Release notes</summary>
+    <pre class="release-log">{{ r.notes }}</pre>
+  </details>
+  {% endif %}
+</div>
+{% endblock %}
