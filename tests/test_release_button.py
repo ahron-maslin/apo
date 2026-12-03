@@ -1,0 +1,311 @@
+"""The Release button: from a project's page, one press merges the branches you tick,
+bumps the version, runs the tests, tags and pushes, then installs locally, all as the
+repo's .apo/release.toml says. Everything before the push happens in a scratch
+checkout, so a failed step leaves main as it was. The "origin" here is a bare repo on
+disk, so nothing reaches the network."""
+import os
+import re
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from apo import changelog, db, release, release_runner
+
+RECIPE = '''
+test = "echo running the tests; test -f ok.txt"
+
+[version]
+files = [{ path = "thing/__init__.py", pattern = '__version__ = "{version}"' }]
+'''
+
+LOCAL_INSTALL = '''
+[[targets]]
+kind = "local-install"
+package = "thing"
+venv = "~/thing-venv"
+restart_dashboard = true
+'''
+
+FAKE_PIP = '''#!/bin/sh
+version="${2##*@v}"
+dir="$(dirname "$0")/../lib/python3.12/site-packages/thing-$version.dist-info"
+mkdir -p "$dir"
+printf 'Name: thing\\nVersion: %s\\n' "$version" > "$dir/METADATA"
+echo "Successfully installed thing-$version"
+'''
+
+
+@pytest.fixture(autouse=True)
+def _git_identity(monkeypatch):
+    for key in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{key}_NAME", "Claude")
+        monkeypatch.setenv(f"GIT_{key}_EMAIL", "c@x")
+    changelog._branch_cache.clear()
+
+
+def _git(path, *args):
+    return subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _commit(repo, message, **files):
+    for name, content in files.items():
+        target = repo / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if content is None:
+            target.unlink()
+        else:
+            target.write_text(content)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", message)
+
+
+def _branch(repo, name, **files):
+    worktree = repo.parent / f"wt-{name}"
+    _git(repo, "worktree", "add", "-q", "-b", name, str(worktree), "main")
+    _commit(worktree, f"Work on {name}", **files)
+    return worktree
+
+
+@pytest.fixture
+def world(db_path, tmp_path):
+    origin = tmp_path / "origin.git"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    repo = tmp_path / "thing"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "remote", "add", "origin", str(origin))
+    _commit(repo, "Start", **{".apo/release.toml": RECIPE, "thing/__init__.py": '__version__ = "0.1.0"\n', "ok.txt": "ok\n"})
+    _git(repo, "tag", "-a", "v0.1.0", "-m", "0.1.0")
+    _git(repo, "push", "-q", "origin", "main", "v0.1.0")
+    conn = db.get_connection()
+    project = db.get_or_create_project(conn, "thing")
+    folder = db.ensure_repository_for_project(conn, project["id"], str(repo))
+    widget = db.create_task(conn, project_id=project["id"], title="Add the widget")
+    _commit(repo, f"Add the widget (#{widget})", **{"widget.txt": "w\n"})
+    return {"repo": repo, "origin": origin, "project": project["id"], "folder": folder, "widget": widget}
+
+
+def _release(world, **kw):
+    conn = db.get_connection()
+    release_id = release_runner.create(conn, world["project"], world["folder"], **kw)
+    release_runner.run(release_id)
+    return db.get_release(db.get_connection(), release_id)
+
+
+def _step(row, key):
+    return next(s for s in row["steps"] if s["key"] == key)
+
+
+def _tag_exists(path, tag):
+    return subprocess.run(["git", "-C", str(path), "rev-parse", "-q", "--verify", f"refs/tags/{tag}"],
+                          capture_output=True).returncode == 0
+
+
+def test_a_release_bumps_tests_tags_and_pushes(world):
+    row = _release(world)
+
+    assert row["status"] == "done", row["error"]
+    assert (row["previous_version"], row["version"], row["tag"]) == ("0.1.0", "0.1.1", "v0.1.1")
+    assert _step(row, "test")["status"] == "done" and "running the tests" in row["log"]
+    repo, origin = world["repo"], world["origin"]
+    assert (repo / "thing" / "__init__.py").read_text() == '__version__ = "0.1.1"\n'
+    assert _git(origin, "rev-parse", "main") == _git(repo, "rev-parse", "main") == _git(repo, "rev-parse", "v0.1.1^{commit}")
+    message = _git(repo, "log", "-1", "--format=%B", "main")
+    assert message.startswith("Release 0.1.1") and f"Add the widget (#{world['widget']})" in message
+    assert _git(origin, "for-each-ref", "--format=%(contents:subject)", "refs/tags/v0.1.1") == "0.1.1"
+    assert len(changelog.worktrees(str(repo))) == 1
+
+
+def test_failing_tests_leave_everything_as_it_was(world):
+    _commit(world["repo"], "Break it", **{"ok.txt": None})
+    before = _git(world["repo"], "rev-parse", "main")
+
+    row = _release(world)
+
+    assert row["status"] == "failed" and _step(row, "test")["status"] == "failed"
+    assert "tests failed" in row["error"] and "running the tests" in row["log"]
+    assert _git(world["repo"], "rev-parse", "main") == before
+    assert '"0.1.0"' in (world["repo"] / "thing" / "__init__.py").read_text()
+    assert not _tag_exists(world["repo"], "v0.1.1") and not _tag_exists(world["origin"], "v0.1.1")
+    assert len(changelog.worktrees(str(world["repo"]))) == 1
+
+
+def test_uncommitted_changes_stop_it_before_anything_runs(world):
+    (world["repo"] / "widget.txt").write_text("changed\n")
+
+    row = _release(world)
+
+    assert row["status"] == "failed" and _step(row, "check")["status"] == "failed"
+    assert "uncommitted" in row["error"]
+    assert _step(row, "test")["status"] == "pending"
+
+
+def test_main_behind_origin_stops_it(world, tmp_path):
+    other = tmp_path / "other"
+    _git(tmp_path, "clone", "-q", str(world["origin"]), str(other))
+    _commit(other, "Someone else's work", **{"theirs.txt": "t\n"})
+    _git(other, "push", "-q", "origin", "main")
+
+    row = _release(world)
+
+    assert row["status"] == "failed" and _step(row, "check")["status"] == "failed"
+    assert "origin/main" in row["error"] and "pull" in row["error"]
+
+
+def test_a_tag_that_already_exists_stops_it(world):
+    _git(world["repo"], "tag", "v0.1.1")
+
+    row = _release(world)
+
+    assert row["status"] == "failed" and "v0.1.1" in row["error"]
+
+
+def test_ticked_branches_are_merged_into_the_release(world):
+    _branch(world["repo"], "feature", **{"feature.txt": "f\n"})
+
+    row = _release(world, branches=["feature"])
+
+    assert row["status"] == "done", row["error"]
+    assert _step(row, "merge")["status"] == "done"
+    assert (world["repo"] / "feature.txt").exists()
+    assert "feature.txt" in _git(world["origin"], "ls-tree", "--name-only", "main")
+
+
+def test_a_branch_that_conflicts_stops_it_and_main_is_untouched(world):
+    _branch(world["repo"], "clash", **{"widget.txt": "theirs\n"})
+    _commit(world["repo"], "Ours", **{"widget.txt": "ours\n"})
+    before = _git(world["repo"], "rev-parse", "main")
+
+    row = _release(world, branches=["clash"])
+
+    assert row["status"] == "failed" and _step(row, "merge")["status"] == "failed"
+    assert "widget.txt" in row["error"]
+    assert _git(world["repo"], "rev-parse", "main") == before
+
+
+def test_a_local_install_installs_the_tag_then_restarts_the_dashboard(world, monkeypatch):
+    restarted = []
+    monkeypatch.setattr(release_runner, "_restart_dashboard", lambda venv: restarted.append(venv))
+    pip = Path.home() / "thing-venv" / "bin" / "pip"
+    pip.parent.mkdir(parents=True)
+    pip.write_text(FAKE_PIP)
+    pip.chmod(pip.stat().st_mode | stat.S_IEXEC)
+    _commit(world["repo"], "Install locally", **{".apo/release.toml": RECIPE + LOCAL_INSTALL})
+
+    row = _release(world)
+
+    assert row["status"] == "done", row["error"]
+    target = release.load_recipe(world["repo"]).targets[0]
+    assert release.installed_version(target) == "0.1.1"
+    assert _step(row, "install")["status"] == "done"
+    assert restarted == [Path.home() / "thing-venv"]
+
+
+def test_what_ships_is_the_items_and_commits_since_the_last_tag(world):
+    page = release_runner.release_page(db.get_connection(), world["project"], world["folder"])
+
+    assert page["shipping"]["since"] == "v0.1.0"
+    assert [i["id"] for i in page["shipping"]["items"]] == [world["widget"]]
+    assert [c["subject"] for c in page["shipping"]["commits"]] == [f"Add the widget (#{world['widget']})"]
+    assert page["notes"] == f"- Add the widget (#{world['widget']})"
+    assert page["plan"]["next"] == "0.1.1" and page["parts"] == {"patch": "0.1.1", "minor": "0.2.0", "major": "1.0.0"}
+    assert page["problems"] == []
+
+
+def test_a_preview_never_releases(world, monkeypatch):
+    monkeypatch.setenv("APO_PREVIEW", "1")
+
+    with pytest.raises(release_runner.ReleaseError, match="preview"):
+        release_runner.create(db.get_connection(), world["project"], world["folder"])
+
+
+def test_one_folder_releases_one_at_a_time(world):
+    conn = db.get_connection()
+    release_runner.create(conn, world["project"], world["folder"])
+
+    with pytest.raises(release_runner.ReleaseError, match="running"):
+        release_runner.create(conn, world["project"], world["folder"])
+
+
+def test_a_release_cut_off_by_a_restart_says_so(world):
+    conn = db.get_connection()
+    release_id = release_runner.create(conn, world["project"], world["folder"])
+
+    db.interrupt_running_releases(conn)
+
+    row = db.get_release(conn, release_id)
+    assert row["status"] == "interrupted" and "stopped" in row["error"]
+
+
+@pytest.fixture
+def client(db_path):
+    from apo.web import app
+
+    return TestClient(app.app)
+
+
+def test_the_project_page_offers_a_release(client, world):
+    html = client.get(f"/projects/{world['project']}").text
+
+    section = re.search(r'<section[^>]*id="release".*?</section>', html, re.S).group(0)
+    assert "0.1.0" in section and f'href="/projects/{world["project"]}/release?folder={world["folder"]}"' in section
+
+
+def test_a_project_without_a_recipe_has_no_release_section(client, world):
+    _commit(world["repo"], "No recipe", **{".apo/release.toml": None})
+
+    assert 'id="release"' not in client.get(f"/projects/{world['project']}").text
+
+
+def test_the_release_page_shows_what_would_happen(client, world):
+    _branch(world["repo"], "feature", **{"feature.txt": "f\n"})
+
+    html = client.get(f"/projects/{world['project']}/release?folder={world['folder']}").text
+
+    assert "0.1.0" in html and "0.1.1" in html and "Add the widget" in html
+    assert "echo running the tests; test -f ok.txt" in html
+    assert re.search(r'<input type="checkbox" name="branches" value="feature"', html)
+    assert re.search(r'<button type="submit"[^>]*>Release 0.1.1</button>', html)
+    assert "0.2.0" in client.get(f"/projects/{world['project']}/release?folder={world['folder']}&part=minor").text
+
+
+def test_the_release_page_holds_the_button_while_the_checkout_is_dirty(client, world):
+    (world["repo"] / "widget.txt").write_text("changed\n")
+
+    html = client.get(f"/projects/{world['project']}/release?folder={world['folder']}").text
+
+    assert "uncommitted" in html
+    assert re.search(r'<button type="submit"[^>]*disabled[^>]*>Release 0.1.1</button>', html)
+
+
+def test_pressing_release_runs_it_and_shows_how_it_went(client, world, monkeypatch):
+    monkeypatch.setattr(release_runner, "start", release_runner.run)
+
+    response = client.post(f"/projects/{world['project']}/release",
+                           data={"folder": world["folder"], "part": "patch", "notes": "- Add the widget"},
+                           follow_redirects=False)
+
+    assert response.status_code == 303
+    page = client.get(response.headers["location"]).text
+    assert "Released 0.1.1" in page and "v0.1.1" in page and "data-live-poll" not in page
+    assert _git(world["repo"], "log", "-1", "--format=%B", "main").strip() == "Release 0.1.1\n\n- Add the widget"
+
+
+def test_a_running_release_page_refreshes_quickly(client, world):
+    release_id = release_runner.create(db.get_connection(), world["project"], world["folder"])
+
+    html = client.get(f"/releases/{release_id}").text
+
+    assert "data-live-poll" in html and "Running" in html
+
+
+def test_a_failed_release_page_shows_why_and_the_output(client, world):
+    _commit(world["repo"], "Break it", **{"ok.txt": None})
+    row = _release(world)
+
+    html = client.get(f"/releases/{row['id']}").text
+
+    assert "tests failed" in html and "running the tests" in html
