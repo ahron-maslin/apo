@@ -10,7 +10,7 @@
     <div class="section-head">
       <h2 class="section-title" id="release-heading">{{ release_title(r) }}</h2>
       {{ release_badge(r) }}
-      <span class="hint">{{ r.previous_version }} → {{ r.version }} · {{ r.tag }}{% if folder %} · {{ folder.local_path | home }}{% endif %}</span>
+      <span class="hint">{{ r.previous_version }} → {{ r.version }}{% if r.tag != "v" ~ r.version %} · {{ r.tag }}{% endif %}{% if folder %} · {{ folder.local_path | home }}{% endif %}</span>
     </div>
 
     {% if release_error %}<p class="delivery tone-danger">{{ icon("alert") }}<span>{{ release_error }}</span></p>{% endif %}

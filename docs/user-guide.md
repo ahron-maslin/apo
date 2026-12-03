@@ -218,7 +218,7 @@ When an agent closes an item or a task from the repo, the item says where the wo
 
 **Ready to land** on Now lists that finished work across every project, and project rows count it ("2 to merge"). **Ready to merge** on a project's Overview lists every local branch with commits its main branch doesn't have, newest first, each with how far ahead and behind it is, the worktree it's checked out in, the item it belongs to, and the files it would likely conflict in. Each has the same Merge button. A branch whose work is already in the main branch another way, squash-merged or with the main branch restarted from its files, isn't listed. A branch with no history in common with the main branch is listed without a Merge button: git won't merge it, and forcing it would bring its whole history in. The section only appears when something is waiting.
 
-Every Merge can **then delete the branch and its worktree** (ticked by default). An idle background session working there is stopped first; git's own checks keep a worktree with uncommitted changes, or a branch it doesn't count as merged, and the result says what was kept. When a task's agent says it left something for you (`left_for_human`), that becomes an action on your Now.
+Every Merge can **then delete the branch and its worktree** (ticked by default). An idle background session working there is stopped first; git's own checks keep a worktree with uncommitted changes, or a branch it doesn't count as merged, and the result says what was kept. When a task's agent says it left something for you (`left_for_human`), that becomes an action on your Now. Merging its branch isn't one of those: Merge (and the release page) already offer it.
 
 ### Apply in background
 
