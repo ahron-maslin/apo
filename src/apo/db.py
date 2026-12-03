@@ -714,6 +714,7 @@ _TABLES = """
             log TEXT,
             error TEXT,
             commit_sha TEXT,
+            task_id INTEGER,
             created_at TEXT NOT NULL,
             finished_at TEXT
         );
@@ -6358,7 +6359,8 @@ def create_release(
     return cur.lastrowid
 
 
-_RELEASE_FIELDS = ("status", "steps", "log", "error", "commit_sha", "version", "previous_version", "tag", "finished_at")
+_RELEASE_FIELDS = ("status", "steps", "log", "error", "commit_sha", "version", "previous_version", "tag", "finished_at",
+                   "task_id")
 
 
 def update_release(conn: sqlite3.Connection, release_id: int, **fields) -> None:

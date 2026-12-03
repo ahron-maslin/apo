@@ -7,6 +7,7 @@ that has it, which must be clean), the tag go on, and both get pushed in one ato
 Then local installs, and last a dashboard restart, since the release runs inside the
 dashboard. Each step is recorded on the release's row as it goes, for its page.
 """
+import json
 import os
 import re
 import shlex
@@ -18,8 +19,9 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
-from apo import changelog, config, db, release
+from apo import changelog, config, db, release, verify
 
 GIT_TIMEOUT = 60
 FETCH_TIMEOUT = 60
@@ -28,6 +30,12 @@ TEST_TIMEOUT = 60 * 60
 INSTALL_TIMEOUT = 15 * 60
 LOG_LIMIT = 8000
 POLL_SECONDS = 2
+CI_POLL_SECONDS = 15
+CI_START_TIMEOUT = 5 * 60
+CI_TIMEOUT = 90 * 60
+VERIFY_POLL_SECONDS = 20
+VERIFY_TIMEOUT = 20 * 60
+GH_TIMEOUT = 60
 _SEP = "\x1f"
 _LABELS = {
     "check": "Check the folder",
@@ -37,6 +45,8 @@ _LABELS = {
     "update": "Move {branch}",
     "tag": "Tag the release",
     "push": "Push to {remote}",
+    "ci": "Follow {workflow} on GitHub",
+    "verify": "Confirm it landed",
     "install": "Install locally",
 }
 
@@ -176,12 +186,19 @@ def release_page(conn, project_id: int, repository_id: int, part: str = "patch")
     return page
 
 
+def _label(key: str, recipe: release.Recipe) -> str:
+    return _LABELS[key].format(branch=recipe.branch, remote=recipe.remote, workflow=recipe.workflow or "CI")
+
+
 def _steps(recipe: release.Recipe, branches: list[str]) -> list[dict]:
     keys = ["check", *(["merge"] if branches else []), "prepare", "test", "update", "tag", "push"]
+    if recipe.workflow:
+        keys.append("ci")
+    if any(release.target_check(t, "0.0.0") for t in recipe.targets):
+        keys.append("verify")
     if any(t.kind == "local-install" for t in recipe.targets):
         keys.append("install")
-    return [{"key": key, "label": _LABELS[key].format(branch=recipe.branch, remote=recipe.remote),
-             "status": "pending", "detail": None} for key in keys]
+    return [{"key": key, "label": _label(key, recipe), "status": "pending", "detail": None} for key in keys]
 
 
 def create(conn, project_id: int, repository_id: int, part: str = "patch", branches=(),
@@ -227,9 +244,22 @@ class _Job:
     def _step(self, key: str) -> dict:
         step = next((s for s in self.steps if s["key"] == key), None)
         if step is None:
-            step = {"key": key, "label": _LABELS[key], "status": "pending", "detail": None}
+            step = {"key": key, "label": _LABELS[key].split(" {")[0], "status": "pending", "detail": None}
             self.steps.append(step)
         return step
+
+    def has(self, key: str) -> bool:
+        return any(s["key"] == key for s in self.steps)
+
+    def finished(self, key: str) -> bool:
+        return any(s["key"] == key and s["status"] in ("done", "skipped") for s in self.steps)
+
+    def detail(self, text: str | None, url: str | None = None) -> None:
+        step = self._step(self.current)
+        step["detail"] = text
+        if url:
+            step["url"] = url
+        self.save()
 
     def begin(self, key: str) -> None:
         self.current = key
@@ -329,125 +359,315 @@ def _restart_dashboard(venv: Path) -> None:
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
 
 
+class _Release:
+    """What the steps of one run share."""
+
+    def __init__(self, conn, row: dict, job: _Job):
+        self.conn, self.row, self.job = conn, row, job
+        folder = db.get_repository(conn, row["repository_id"])
+        self.path = folder["local_path"] if folder else None
+        self.recipe: release.Recipe | None = None
+        self.scratch: str | None = None
+        self.version, self.tag = row["version"], row["tag"]
+        self.commit: str | None = row["commit_sha"]
+
+
+def _before_push(r: _Release) -> None:
+    job, path, row = r.job, r.path, r.row
+    job.begin("check")
+    if path is None:
+        raise _Stop("This release's folder isn't registered any more.")
+    recipe = release.load_recipe(path)
+    if recipe is None:
+        raise _Stop(f"There's no {release.RECIPE_PATH} here any more.")
+    problems = preflight(path, recipe, row["tag"], fetch=True)
+    if problems:
+        raise _Stop(" ".join(problems))
+    branch = recipe.branch
+    base = _sha(path, f"refs/heads/{branch}")
+    job.done()
+
+    job.begin("merge" if row["branches"] else "prepare")
+    r.scratch, checkout = _scratch_checkout(path, base)
+    if row["branches"]:
+        for name in row["branches"]:
+            merged = changelog.merge_into(checkout, name, branch)
+            if not merged["ok"]:
+                raise _Stop(merged["error"])
+        job.done(", ".join(row["branches"]))
+        job.begin("prepare")
+        recipe = release.load_recipe(checkout) or recipe
+    r.recipe = recipe
+    current = release.current_version(recipe, checkout)
+    version = release.next_version(current, row["part"])
+    tag = release.tag_for(recipe, version)
+    if (version, tag) != (row["version"], row["tag"]):
+        if _sha(path, f"refs/tags/{tag}"):
+            raise _Stop(f"The tag {tag} already exists. Delete it, or release a bigger bump.")
+        job.save(previous_version=current, version=version, tag=tag)
+    r.version, r.tag = version, tag
+    files = release.bump_version(recipe, checkout, version)
+    notes = row["notes"]
+    _git(checkout, "add", "--", *files)
+    out = _git(checkout, "commit", "--quiet", "-m", f"Release {version}" + (f"\n\n{notes}" if notes else ""))
+    if out.returncode != 0:
+        raise _Stop(f"Couldn't commit the version bump: {_last_line(out)}")
+    release_sha = _sha(checkout, "HEAD")
+    job.done(f"{current} → {version} in {', '.join(files)}")
+
+    job.begin("test")
+    command = release.tests_to_run(recipe, path)
+    if not command:
+        job.done("The recipe has no test command.", status="skipped")
+    else:
+        code = _run_tests(command, checkout, job)
+        if code != 0:
+            raise _Stop(f"The tests failed (exit {code}). Nothing was tagged or pushed, and {branch} is as it was.")
+        job.done(_last_output_line(job.log))
+
+    job.begin("update")
+    main_checkout = changelog.checkout_of(path, branch)
+    if main_checkout:
+        blocked = changelog.checkout_blocked(branch, main_checkout)
+        if blocked:
+            raise _Stop(f"{blocked} Nothing was tagged or pushed.")
+        out = _git(main_checkout, "merge", "--ff-only", "--quiet", release_sha)
+    else:
+        out = _git(path, "update-ref", "-m", f"release {version}", f"refs/heads/{branch}", release_sha, base)
+    if out.returncode != 0:
+        raise _Stop(f"{branch} changed while the release was being prepared, so it wasn't moved. "
+                    f"Nothing was tagged or pushed; release again.")
+    job.done(f"{branch} is at {release_sha[:7]}")
+
+    job.begin("tag")
+    out = _git(path, "tag", "-a", tag, "-m", version + (f"\n\n{notes}" if notes else ""), release_sha)
+    if out.returncode != 0:
+        raise _Stop(f"Couldn't tag {tag}: {_last_line(out)}. {branch} has the release commit; tag and push it by hand.")
+    job.done(tag)
+
+    job.begin("push")
+    out = _git(path, "push", "--atomic", "--quiet", recipe.remote, f"refs/heads/{branch}:refs/heads/{branch}",
+               f"refs/tags/{tag}:refs/tags/{tag}", timeout=PUSH_TIMEOUT)
+    if out.returncode != 0:
+        raise _Stop(f"The push failed: {_last_line(out)}. {branch} and {tag} are ready here; push them with "
+                    f"git push --atomic {recipe.remote} {branch} {tag}")
+    r.commit = release_sha
+    job.done(f"{branch} and {tag}" + (f"; the tag starts {recipe.workflow}" if recipe.workflow else ""))
+    job.save(commit_sha=release_sha)
+
+
+def _gh_api(path: str, endpoint: str) -> str | None:
+    """`gh api` in the repo, so {owner}/{repo} mean its GitHub repository. None when gh
+    isn't there, isn't signed in, or GitHub says no."""
+    try:
+        out = subprocess.run([config.gh_bin(), "api", endpoint], cwd=path, capture_output=True, text=True,
+                             errors="replace", timeout=GH_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout if out.returncode == 0 else None
+
+
+def _gh_json(path: str, endpoint: str) -> dict | None:
+    text = _gh_api(path, endpoint)
+    try:
+        return json.loads(text) if text is not None else None
+    except ValueError:
+        return None
+
+
+_CONCLUSIONS = {"success": "passed", "failure": "failed", "cancelled": "cancelled", "skipped": "skipped",
+                "timed_out": "timed out"}
+
+
+def _jobs_line(jobs: list[dict]) -> str:
+    def state(j):
+        if j.get("status") == "completed":
+            return _CONCLUSIONS.get(j.get("conclusion"), j.get("conclusion") or "done")
+        return "running" if j.get("status") == "in_progress" else "waiting"
+    return ", ".join(f"{j.get('name')} {state(j)}" for j in jobs)
+
+
+def _follow_ci(r: _Release) -> None:
+    """Follow the workflow run the tag started, through to its end."""
+    job, path, workflow, tag = r.job, r.path, r.recipe.workflow, r.tag
+    job.begin("ci")
+    repo = "repos/{owner}/{repo}"
+    runs = f"{repo}/actions/workflows/{quote(workflow, safe='')}/runs?branch={quote(tag, safe='')}&per_page=1"
+    started = time.monotonic()
+    while True:
+        listing = _gh_json(path, runs)
+        if listing is None:
+            job.done("Couldn't ask GitHub (gh isn't installed or signed in), so it wasn't followed.", status="skipped")
+            return
+        if listing.get("workflow_runs"):
+            run = listing["workflow_runs"][0]
+            break
+        if time.monotonic() - started > CI_START_TIMEOUT:
+            raise _Stop(f"{workflow} hadn't started for {tag} after {CI_START_TIMEOUT // 60} minutes. "
+                        f"The tag is pushed: look at the repository's Actions.")
+        job.detail(f"Waiting for {workflow} to start")
+        time.sleep(CI_POLL_SECONDS)
+    endpoint = f"{repo}/actions/runs/{run['id']}"
+    jobs: list[dict] = []
+    while True:
+        jobs = (_gh_json(path, f"{endpoint}/jobs") or {}).get("jobs") or jobs
+        job.detail(_jobs_line(jobs) or "Started", url=run.get("html_url"))
+        if run.get("status") == "completed":
+            break
+        if time.monotonic() - started > CI_TIMEOUT:
+            raise _Stop(f"{workflow} was still running after {CI_TIMEOUT // 60} minutes. The tag is pushed; "
+                        f"Retry follows it again.")
+        time.sleep(CI_POLL_SECONDS)
+        run = _gh_json(path, endpoint) or run
+    if run.get("conclusion") != "success":
+        failed = next((j for j in jobs if j.get("conclusion") not in ("success", "skipped", None)), None)
+        if failed:
+            log = _gh_api(path, f"{repo}/actions/jobs/{failed['id']}/logs")
+            if log:
+                job.output(f"--- {failed.get('name')}, on GitHub ---\n{log}")
+        where = f" in {failed.get('name')}" if failed else ""
+        raise _Stop(f"{workflow} {_CONCLUSIONS.get(run.get('conclusion'), 'failed')}{where}. The tag {tag} is pushed, "
+                    f"but what the workflow publishes didn't go out.")
+    job.done(_jobs_line(jobs) or "Passed")
+
+
+def _confirm_targets(r: _Release) -> None:
+    """Ask each published target for the new version until all have it."""
+    job, version = r.job, r.version
+    checks = [(release.target_label(t), release.target_check(t, version)) for t in r.recipe.targets]
+    checks = [(label, check) for label, check in checks if check]
+    job.begin("verify")
+    waiting, last = dict(checks), {}
+    started = time.monotonic()
+    while True:
+        for label, check in list(waiting.items()):
+            result = verify.run_check(check, r.path)
+            last[label] = result.detail
+            if result.ok:
+                del waiting[label]
+        if not waiting:
+            break
+        if time.monotonic() - started > VERIFY_TIMEOUT:
+            raise _Stop(f"Still no {version} after {VERIFY_TIMEOUT // 60} minutes: "
+                        + "; ".join(f"{label}: {last[label]}" for label in waiting)
+                        + ". It may yet arrive; Retry checks again.")
+        landed = [label for label, _ in checks if label not in waiting]
+        job.detail((f"{', '.join(landed)} {'has' if len(landed) == 1 else 'have'} it. " if landed else "")
+                   + f"Waiting on {', '.join(waiting)}")
+        time.sleep(VERIFY_POLL_SECONDS)
+    labels = [label for label, _ in checks]
+    job.done(f"{', '.join(labels)} {'has' if len(labels) == 1 else 'have'} {version}")
+
+
+def _install(r: _Release) -> None:
+    job, version = r.job, r.version
+    installs = [t for t in r.recipe.targets if t.kind == "local-install"]
+    job.begin("install")
+    for target in installs:
+        label = release.target_label(target)
+        try:
+            out = subprocess.run(release.install_command(target, r.path, r.tag), capture_output=True, text=True,
+                                 errors="replace", timeout=INSTALL_TIMEOUT)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise _Stop(f"Couldn't install into {label}: {exc}. The release itself is pushed.") from None
+        job.output(f"{job.log}\n{out.stdout}{out.stderr}")
+        if out.returncode != 0:
+            raise _Stop(f"Installing into {label} failed: {_last_line(out)}. The release itself is pushed.")
+        if release.installed_version(target) != version:
+            raise _Stop(f"{label} doesn't have {version} after installing. The release itself is pushed.")
+    job.done(", ".join(release.target_label(t) for t in installs))
+
+
+_AFTER_PUSH = (("ci", _follow_ci), ("verify", _confirm_targets), ("install", _install))
+
+
 def run(release_id: int) -> None:
     conn = db.get_connection()
     row = db.get_release(conn, release_id)
     if row is None or row["status"] != "running":
         return
     job = _Job(conn, row)
-    folder = db.get_repository(conn, row["repository_id"])
-    path = folder["local_path"] if folder else None
-    scratch = None
+    job.log = row["log"] or ""
+    r = _Release(conn, row, job)
     try:
-        job.begin("check")
-        if path is None:
-            raise _Stop("This release's folder isn't registered any more.")
-        recipe = release.load_recipe(path)
-        if recipe is None:
-            raise _Stop(f"There's no {release.RECIPE_PATH} here any more.")
-        problems = preflight(path, recipe, row["tag"], fetch=True)
-        if problems:
-            raise _Stop(" ".join(problems))
-        branch = recipe.branch
-        base = _sha(path, f"refs/heads/{branch}")
-        job.done()
-
-        job.begin("merge" if row["branches"] else "prepare")
-        scratch, checkout = _scratch_checkout(path, base)
-        if row["branches"]:
-            for name in row["branches"]:
-                merged = changelog.merge_into(checkout, name, branch)
-                if not merged["ok"]:
-                    raise _Stop(merged["error"])
-            job.done(", ".join(row["branches"]))
-            job.begin("prepare")
-            recipe = release.load_recipe(checkout) or recipe
-        current = release.current_version(recipe, checkout)
-        version = release.next_version(current, row["part"])
-        tag = release.tag_for(recipe, version)
-        if (version, tag) != (row["version"], row["tag"]):
-            if _sha(path, f"refs/tags/{tag}"):
-                raise _Stop(f"The tag {tag} already exists. Delete it, or release a bigger bump.")
-            job.save(previous_version=current, version=version, tag=tag)
-        files = release.bump_version(recipe, checkout, version)
-        notes = row["notes"]
-        _git(checkout, "add", "--", *files)
-        out = _git(checkout, "commit", "--quiet", "-m", f"Release {version}" + (f"\n\n{notes}" if notes else ""))
-        if out.returncode != 0:
-            raise _Stop(f"Couldn't commit the version bump: {_last_line(out)}")
-        release_sha = _sha(checkout, "HEAD")
-        job.done(f"{current} → {version} in {', '.join(files)}")
-
-        job.begin("test")
-        command = release.tests_to_run(recipe, path)
-        if not command:
-            job.done("The recipe has no test command.", status="skipped")
+        if not job.finished("push"):
+            _before_push(r)
         else:
-            code = _run_tests(command, checkout, job)
-            if code != 0:
-                raise _Stop(f"The tests failed (exit {code}). Nothing was tagged or pushed, and {branch} is as it was.")
-            job.done(_last_output_line(job.log))
-
-        job.begin("update")
-        main_checkout = changelog.checkout_of(path, branch)
-        if main_checkout:
-            blocked = changelog.checkout_blocked(branch, main_checkout)
-            if blocked:
-                raise _Stop(f"{blocked} Nothing was tagged or pushed.")
-            out = _git(main_checkout, "merge", "--ff-only", "--quiet", release_sha)
-        else:
-            out = _git(path, "update-ref", "-m", f"release {version}", f"refs/heads/{branch}", release_sha, base)
-        if out.returncode != 0:
-            raise _Stop(f"{branch} changed while the release was being prepared, so it wasn't moved. "
-                        f"Nothing was tagged or pushed; release again.")
-        job.done(f"{branch} is at {release_sha[:7]}")
-
-        job.begin("tag")
-        out = _git(path, "tag", "-a", tag, "-m", version + (f"\n\n{notes}" if notes else ""), release_sha)
-        if out.returncode != 0:
-            raise _Stop(f"Couldn't tag {tag}: {_last_line(out)}. {branch} has the release commit; tag and push it by hand.")
-        job.done(tag)
-
-        job.begin("push")
-        out = _git(path, "push", "--atomic", "--quiet", recipe.remote, f"refs/heads/{branch}:refs/heads/{branch}",
-                   f"refs/tags/{tag}:refs/tags/{tag}", timeout=PUSH_TIMEOUT)
-        if out.returncode != 0:
-            raise _Stop(f"The push failed: {_last_line(out)}. {branch} and {tag} are ready here; push them with "
-                        f"git push --atomic {recipe.remote} {branch} {tag}")
-        job.done(f"{branch} and {tag}" + (f"; the tag starts {recipe.workflow}" if recipe.workflow else ""))
-
-        installs = [t for t in recipe.targets if t.kind == "local-install"]
-        if installs:
-            job.begin("install")
-            for target in installs:
-                label = release.target_label(target)
-                try:
-                    out = subprocess.run(release.install_command(target, path, tag), capture_output=True, text=True,
-                                         errors="replace", timeout=INSTALL_TIMEOUT)
-                except (OSError, subprocess.SubprocessError) as exc:
-                    raise _Stop(f"Couldn't install into {label}: {exc}. The release itself is pushed.") from None
-                job.output(f"{job.log}\n{out.stdout}{out.stderr}")
-                if out.returncode != 0:
-                    raise _Stop(f"Installing into {label} failed: {_last_line(out)}. The release itself is pushed.")
-                if release.installed_version(target) != version:
-                    raise _Stop(f"{label} doesn't have {version} after installing. The release itself is pushed.")
-            job.done(", ".join(release.target_label(t) for t in installs))
-
-        job.save(status="done", commit_sha=release_sha, finished_at=_now())
+            if r.path is None:
+                raise _Stop("This release's folder isn't registered any more.")
+            r.recipe = release.load_recipe(r.path)
+            if r.recipe is None:
+                raise _Stop(f"There's no {release.RECIPE_PATH} here any more.")
+        for key, step in _AFTER_PUSH:
+            if job.has(key) and not job.finished(key):
+                step(r)
+        job.save(status="done", commit_sha=r.commit, finished_at=_now())
         db.record_event(conn, verb="release.published", actor="human", project_id=row["project_id"],
-                        summary=f"Released {version} ({tag})")
+                        summary=f"Released {r.version} ({r.tag})")
     except (_Stop, release.RecipeError) as stop:
         job.fail(str(stop))
     except Exception as exc:  # noqa: BLE001 - a release must end up failed, never stuck running
         job.fail(f"The release stopped unexpectedly: {exc}")
     finally:
-        if scratch:
-            _remove_scratch(path, scratch)
+        if r.scratch:
+            _remove_scratch(r.path, r.scratch)
     final = db.get_release(conn, release_id)
     if final["status"] == "failed":
         db.record_event(conn, verb="release.failed", actor="human", project_id=row["project_id"], importance=2,
                         summary=f"Release {final['version']} failed: {final['error']}")
         return
-    restart = next((t for t in recipe.targets if t.kind == "local-install" and t.restart_dashboard), None)
+    restart = next((t for t in r.recipe.targets if t.kind == "local-install" and t.restart_dashboard), None)
     if restart:
         _restart_dashboard(Path(restart.venv).expanduser())
+
+
+def _pushed(row: dict) -> bool:
+    return any(s["key"] == "push" and s["status"] == "done" for s in row["steps"])
+
+
+def retry(conn, release_id: int) -> None:
+    """Run a stopped release again from the step that stopped it. Only once it's pushed:
+    before that nothing changed, so releasing again is the same and simpler."""
+    row = db.get_release(conn, release_id)
+    if row is None or row["status"] not in ("failed", "interrupted"):
+        raise ReleaseError("Only a release that stopped can be retried.")
+    if not _pushed(row):
+        raise ReleaseError("Nothing was pushed, so there's nothing to pick up: release again instead.")
+    if db.running_release(conn, row["repository_id"]):
+        raise ReleaseError("Another release of this folder is running.")
+    for step in row["steps"]:
+        if step["status"] not in ("done", "skipped"):
+            step.update(status="pending", detail=None)
+    db.update_release(conn, release_id, status="running", error=None, finished_at=None, steps=row["steps"])
+
+
+def hand_off(conn, release_id: int) -> int:
+    """File a task for an agent to fix what stopped a release, with what it needs to start
+    cold. One task per release."""
+    row = db.get_release(conn, release_id)
+    if row is None or row["status"] not in ("failed", "interrupted"):
+        raise ReleaseError("Only a release that stopped can be handed to an agent.")
+    if row["task_id"]:
+        return row["task_id"]
+    stopped = next((s for s in row["steps"] if s["status"] in ("failed", "running")), None)
+    where = stopped["label"] if stopped else "a step"
+    marks = {"done": "done", "skipped": "skipped", "failed": "FAILED", "running": "stopped here", "pending": "not run"}
+    lines = [
+        f'Release {row["version"]} ({row["tag"]}) stopped at "{where}".', "",
+        row["error"] or "", "",
+        "Steps:",
+        *(f"- {s['label']}: {marks.get(s['status'], s['status'])}" + (f" ({s['detail']})" if s.get("detail") else "")
+          for s in row["steps"]),
+        "",
+        f"The release recipe is {release.RECIPE_PATH}; `apo release check` shows what a release does.",
+        (f"The tag {row['tag']} is already pushed. Fix the cause; then the human presses Retry on the release's "
+         f"page (/releases/{row['id']}), which runs the steps after the push again." if _pushed(row) else
+         "Nothing was pushed and the main branch is as it was. Fix the cause and commit it; then the human "
+         "releases again from the project's page."),
+    ]
+    if row["log"]:
+        lines += ["", "Last output:", "```", row["log"][-4000:].strip(), "```"]
+    task_id = db.create_task(conn, project_id=row["project_id"], title=f"Fix release {row['version']}: {where.lower()} failed",
+                             detail="\n".join(lines), repository_id=row["repository_id"])
+    db.update_release(conn, release_id, task_id=task_id)
+    return task_id

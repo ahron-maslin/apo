@@ -309,3 +309,159 @@ def test_a_failed_release_page_shows_why_and_the_output(client, world):
     html = client.get(f"/releases/{row['id']}").text
 
     assert "tests failed" in html and "running the tests" in html
+
+
+CI_RECIPE = RECIPE + '''
+[ci]
+workflow = "release.yml"
+
+[[targets]]
+kind = "pypi"
+package = "thing"
+'''
+
+RUN_URL = "https://github.com/acme/thing/actions/runs/7"
+
+
+class FakeGitHub:
+    """Answers the `gh api` calls a release makes: the tag's run appears on the second
+    ask, then finishes with conclusion."""
+
+    def __init__(self, conclusion="success", jobs=("test", "publish")):
+        self.conclusion, self.jobs, self.asked = conclusion, jobs, []
+
+    def __call__(self, path, endpoint):
+        import json
+        self.asked.append(endpoint)
+        if "/workflows/" in endpoint:
+            runs = [] if sum("/workflows/" in e for e in self.asked) == 1 else [
+                {"id": 7, "status": "queued", "conclusion": None, "html_url": RUN_URL}]
+            return json.dumps({"workflow_runs": runs})
+        if endpoint.endswith("/jobs"):
+            failing = self.conclusion != "success"
+            return json.dumps({"jobs": [
+                {"id": 70 + i, "name": name, "status": "completed",
+                 "conclusion": "failure" if failing and i == 0 else "success"} for i, name in enumerate(self.jobs)]})
+        if endpoint.endswith("/logs"):
+            return "boom: the build broke\n"
+        return json.dumps({"id": 7, "status": "completed", "conclusion": self.conclusion, "html_url": RUN_URL})
+
+
+@pytest.fixture
+def ci(world, monkeypatch):
+    for name in ("CI_POLL_SECONDS", "VERIFY_POLL_SECONDS"):
+        monkeypatch.setattr(release_runner, name, 0)
+    github = FakeGitHub()
+    monkeypatch.setattr(release_runner, "_gh_api", github)
+    landed = {"asks": 0}
+
+    def pypi(check, repo_path=None):
+        landed["asks"] += 1
+        ok = landed["asks"] > 1
+        return release_runner.verify.Result(ok, f"{check['url']} returned {200 if ok else 404}")
+    monkeypatch.setattr(release_runner.verify, "run_check", pypi)
+    _commit(world["repo"], "Publish from CI", **{".apo/release.toml": CI_RECIPE})
+    return github
+
+
+def test_a_release_follows_its_workflow_then_confirms_the_version_landed(world, ci):
+    row = _release(world)
+
+    assert row["status"] == "done", row["error"]
+    assert [s["key"] for s in row["steps"]][-2:] == ["ci", "verify"]
+    assert _step(row, "ci")["detail"] == "test passed, publish passed" and _step(row, "ci")["url"] == RUN_URL
+    assert "/workflows/release.yml/runs?branch=v0.1.1" in ci.asked[0]
+    assert _step(row, "verify")["detail"] == "PyPI: thing has 0.1.1"
+
+
+def test_a_failed_workflow_stops_the_release_with_its_log(world, ci):
+    ci.conclusion = "failure"
+
+    row = _release(world)
+
+    assert row["status"] == "failed" and _step(row, "ci")["status"] == "failed"
+    assert "failed in test" in row["error"] and "v0.1.1 is pushed" in row["error"]
+    assert "boom: the build broke" in row["log"]
+    assert _step(row, "verify")["status"] == "pending"
+
+
+def test_without_gh_the_workflow_is_skipped_but_the_version_is_still_confirmed(world, ci, monkeypatch):
+    monkeypatch.setattr(release_runner, "_gh_api", lambda path, endpoint: None)
+
+    row = _release(world)
+
+    assert row["status"] == "done", row["error"]
+    assert _step(row, "ci")["status"] == "skipped" and _step(row, "verify")["status"] == "done"
+
+
+def test_a_version_that_never_lands_stops_after_the_wait(world, ci, monkeypatch):
+    monkeypatch.setattr(release_runner, "VERIFY_TIMEOUT", 0)
+    monkeypatch.setattr(release_runner.verify, "run_check",
+                        lambda check, repo_path=None: release_runner.verify.Result(False, "returned 404, expected 200"))
+
+    row = _release(world)
+
+    assert row["status"] == "failed" and _step(row, "verify")["status"] == "failed"
+    assert "PyPI: thing: returned 404" in row["error"]
+
+
+def test_retry_picks_up_after_the_push(world, ci):
+    ci.conclusion = "failure"
+    row = _release(world)
+    pushed = _git(world["origin"], "rev-parse", "main")
+    ci.conclusion = "success"
+
+    conn = db.get_connection()
+    release_runner.retry(conn, row["id"])
+    release_runner.run(row["id"])
+
+    again = db.get_release(conn, row["id"])
+    assert again["status"] == "done", again["error"]
+    assert _step(again, "ci")["status"] == "done" and _step(again, "verify")["status"] == "done"
+    assert _git(world["origin"], "rev-parse", "main") == pushed
+    assert _git(world["repo"], "tag", "--list", "v0.1.*").split() == ["v0.1.0", "v0.1.1"]
+
+
+def test_retry_before_the_push_means_release_again(world):
+    _commit(world["repo"], "Break it", **{"ok.txt": None})
+    row = _release(world)
+
+    with pytest.raises(release_runner.ReleaseError, match="release again"):
+        release_runner.retry(db.get_connection(), row["id"])
+
+
+def test_handing_a_failed_release_to_an_agent_files_one_task_with_what_it_needs(world):
+    _commit(world["repo"], "Break it", **{"ok.txt": None})
+    row = _release(world)
+    conn = db.get_connection()
+
+    task_id = release_runner.hand_off(conn, row["id"])
+
+    task = db.get_decision_request(conn, task_id)
+    assert task["kind"] == "task" and task["project_id"] == world["project"]
+    assert task["title"] == "Fix release 0.1.1: run the tests failed"
+    assert "tests failed" in task["question"] and "running the tests" in task["question"]
+    assert "Nothing was pushed" in task["question"]
+    assert release_runner.hand_off(conn, row["id"]) == task_id
+    assert db.get_release(conn, row["id"])["task_id"] == task_id
+
+
+def test_a_release_stopped_after_the_push_offers_retry_and_hand_off(client, world, ci):
+    ci.conclusion = "failure"
+    row = _release(world)
+
+    html = client.get(f"/releases/{row['id']}").text
+
+    assert f'action="/releases/{row["id"]}/retry"' in html and f'action="/releases/{row["id"]}/hand-off"' in html
+    assert f'href="{RUN_URL}"' in html
+
+
+def test_a_release_stopped_before_the_push_offers_releasing_again(client, world):
+    _commit(world["repo"], "Break it", **{"ok.txt": None})
+    row = _release(world)
+
+    html = client.get(f"/releases/{row['id']}").text
+
+    assert "/retry" not in html and "Release again" in html
+    response = client.post(f"/releases/{row['id']}/hand-off", follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"].startswith("/decisions/")

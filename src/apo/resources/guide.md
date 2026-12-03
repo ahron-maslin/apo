@@ -518,9 +518,11 @@ The button waits while the main branch has uncommitted changes, is behind its re
 1. Checks the folder again, fetching from the remote first.
 2. In a scratch checkout of the main branch: merges the ticked branches, sets the new version, commits "Release X.Y.Z" with the notes, and runs the tests.
 3. Only if the tests pass: moves the main branch to that commit (where it's checked out, which must still be clean), tags it, and pushes the branch and the tag together, so the remote gets both or neither.
-4. Installs into each local virtualenv, then restarts the dashboard if the recipe asks.
+4. If the recipe names a `workflow`: follows the run the tag started on GitHub, job by job, with a link to it. This uses `gh`; without it (or signed out) the step is skipped.
+5. Asks each published target for the new version until it has it: PyPI, npm, a site. Registries can lag, so it keeps asking for up to 20 minutes.
+6. Installs into each local virtualenv, then restarts the dashboard if the recipe asks. This comes last because the restart ends the release.
 
-Up to the push, a failed step leaves the main branch exactly as it was: nothing is merged, tagged or pushed. A folder releases one at a time, and a preview dashboard never releases. If the dashboard stops mid-release, the release shows as cut off.
+Up to the push, a failed step leaves the main branch exactly as it was: nothing is merged, tagged or pushed, so **Release again** once it's fixed. After the push, **Retry from where it stopped** picks up at the step that stopped (the workflow, the check that it landed, or the install), without pushing again. Either way, **Hand to an agent** files a task in the folder with the error, every step's outcome and the last output, and the release links to it. A folder releases one at a time, and a preview dashboard never releases. If the dashboard stops mid-release, the release shows as cut off.
 
 ## For agents
 

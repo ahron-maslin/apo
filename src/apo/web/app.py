@@ -1265,8 +1265,29 @@ def start_release(project_id: int, folder: int = Form(...), part: str = Form("pa
     return RedirectResponse(f"/releases/{release_id}", status_code=303)
 
 
+@app.post("/releases/{release_id}/retry")
+def retry_release(release_id: int):
+    conn = db.get_connection()
+    try:
+        release_runner.retry(conn, release_id)
+    except release_runner.ReleaseError as exc:
+        return RedirectResponse(f"/releases/{release_id}?" + urlencode({"release_error": str(exc)}), status_code=303)
+    release_runner.start(release_id)
+    return RedirectResponse(f"/releases/{release_id}", status_code=303)
+
+
+@app.post("/releases/{release_id}/hand-off")
+def hand_off_release(release_id: int):
+    conn = db.get_connection()
+    try:
+        task_id = release_runner.hand_off(conn, release_id)
+    except release_runner.ReleaseError as exc:
+        return RedirectResponse(f"/releases/{release_id}?" + urlencode({"release_error": str(exc)}), status_code=303)
+    return RedirectResponse(f"/decisions/{task_id}", status_code=303)
+
+
 @app.get("/releases/{release_id}")
-def release_status_page(request: Request, release_id: int):
+def release_status_page(request: Request, release_id: int, release_error: str = ""):
     conn = db.get_connection()
     row = db.get_release(conn, release_id)
     if row is None:
@@ -1274,7 +1295,8 @@ def release_status_page(request: Request, release_id: int):
     folder = db.get_repository(conn, row["repository_id"])
     return templates.TemplateResponse(request, "release.html", {
         **_project_context(conn, row["project_id"], "overview"),
-        "release": row, "folder": dict(folder) if folder else None,
+        "release": row, "folder": dict(folder) if folder else None, "release_error": release_error,
+        "pushed": any(s["key"] == "push" and s["status"] == "done" for s in row["steps"]),
     })
 
 

@@ -13,7 +13,28 @@
       <span class="hint">{{ r.previous_version }} → {{ r.version }} · {{ r.tag }}{% if folder %} · {{ folder.local_path | home }}{% endif %}</span>
     </div>
 
+    {% if release_error %}<p class="delivery tone-danger">{{ icon("alert") }}<span>{{ release_error }}</span></p>{% endif %}
     {% if r.error %}<p class="delivery tone-danger">{{ icon("alert") }}<span>{{ r.error }}</span></p>{% endif %}
+    {% if r.status in ("failed", "interrupted") %}
+      <div class="release-actions">
+        {% if pushed %}
+          <form method="post" action="/releases/{{ r.id }}/retry" class="inline-form">
+            <button type="submit" class="btn btn--primary btn--sm">{{ icon("refresh") }}Retry from where it stopped</button>
+          </form>
+        {% else %}
+          <a class="btn btn--primary btn--sm" href="/projects/{{ r.project_id }}/release?folder={{ r.repository_id }}">Release again</a>
+        {% endif %}
+        {% if r.task_id %}
+          <a class="btn btn--secondary btn--sm" href="/decisions/{{ r.task_id }}">Handed to an agent: #{{ r.task_id }}</a>
+        {% else %}
+          <form method="post" action="/releases/{{ r.id }}/hand-off" class="inline-form">
+            <button type="submit" class="btn btn--secondary btn--sm">{{ icon("zap") }}Hand to an agent</button>
+          </form>
+        {% endif %}
+      </div>
+      <p class="field-hint">{% if pushed %}The tag is pushed: Retry picks up at the step that stopped.{% else %}Nothing was pushed and {{ folder.local_path | home if folder else "the folder" }} is as it was.{% endif %}
+        Handing it to an agent files a task with the error and the output.</p>
+    {% endif %}
     {% if r.status == "done" %}
       <p class="delivery">{{ icon("check-circle") }}<span>Released {{ r.version }}: pushed {{ r.tag }}{% if r.commit_sha %} at <code>{{ r.commit_sha[:7] }}</code>{% endif %}.</span></p>
     {% endif %}
@@ -24,7 +45,7 @@
           <span class="step-marker">{{ icon("x" if s.status == "failed" else "check") }}</span>
           <div>
             <div class="step-title">{{ s.label }}{% if s.status == "skipped" %} <span class="muted">(skipped)</span>{% endif %}</div>
-            {% if s.detail %}<div class="step-meta">{{ s.detail }}</div>{% endif %}
+            {% if s.detail or s.url %}<div class="step-meta">{{ s.detail or "" }}{% if s.url %} · <a href="{{ s.url }}" target="_blank" rel="noopener">on GitHub</a>{% endif %}</div>{% endif %}
           </div>
         </li>
       {% endfor %}
