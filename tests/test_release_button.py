@@ -592,3 +592,75 @@ def test_the_release_page_says_npm_will_ask_for_your_security_key(client, world,
     html = client.get(f"/projects/{world['project']}/release?folder={world['folder']}").text
 
     assert "Publishes thing to npm from here" in html and "security key" in html
+
+
+@pytest.fixture
+def unreleased(world):
+    """The world's folder without a recipe, but with what a setup agent would look at."""
+    _commit(world["repo"], "No recipe yet", **{
+        ".apo/release.toml": None,
+        "pyproject.toml": '[project]\nname = "getthing"\nversion = "0.1.0"\n',
+        "package.json": '{\n  "name": "@acme/thing",\n  "version": "0.1.0"\n}\n',
+        "wrangler.toml": 'name = "thing-site"\n',
+        ".github/workflows/ci.yml": "on: push\n",
+    })
+    return world
+
+
+def test_what_a_folder_ships_is_read_from_its_files(unreleased):
+    found = release_runner.detect(str(unreleased["repo"]))
+
+    assert found["pypi"] == "getthing" and found["npm"] == "@acme/thing" and found["cloudflare"] == "thing-site"
+    assert found["workflows"] == ["ci.yml"]
+
+
+def test_setting_up_releases_files_one_task_an_agent_can_start_cold(unreleased):
+    conn = db.get_connection()
+
+    task_id = release_runner.setup_task(conn, unreleased["project"], unreleased["folder"])
+
+    task = db.get_decision_request(conn, task_id)
+    assert task["kind"] == "task" and task["repository_id"] == unreleased["folder"]
+    assert task["title"] == "Set up releases for thing"
+    brief = task["question"]
+    for needed in ("getthing", "@acme/thing", "thing-site", "ci.yml", ".apo/release.toml", "apo release check",
+                   "id-token: write", "create_action_request", 'publish = "local"', "[[targets]]",
+                   "https://pypi.org/manage/", "CLOUDFLARE_API_TOKEN"):
+        assert needed in brief, needed
+    assert release_runner.setup_task(conn, unreleased["project"], unreleased["folder"]) == task_id
+
+
+def test_a_finished_setup_task_doesnt_stop_a_new_one(unreleased):
+    conn = db.get_connection()
+    first = release_runner.setup_task(conn, unreleased["project"], unreleased["folder"])
+    db.complete_task(conn, first, note="Done")
+
+    assert release_runner.setup_task(conn, unreleased["project"], unreleased["folder"]) != first
+
+
+def test_the_release_page_without_a_recipe_offers_to_set_it_up(client, unreleased):
+    url = f"/projects/{unreleased['project']}/release?folder={unreleased['folder']}"
+
+    html = client.get(url).text
+    assert f'action="/projects/{unreleased["project"]}/release/setup"' in html and "Set up releases" in html
+
+    response = client.post(f"/projects/{unreleased['project']}/release/setup", data={"folder": unreleased["folder"]},
+                           follow_redirects=False)
+    assert response.status_code == 303
+    task_id = int(response.headers["location"].rsplit("/", 1)[1])
+    html = client.get(url).text
+    assert f'href="/decisions/{task_id}"' in html and "/release/setup" not in html
+
+
+def test_project_settings_list_each_folders_releases(client, world, unreleased):
+    html = client.get(f"/projects/{world['project']}/settings").text
+
+    section = re.search(r'<section[^>]*id="releases".*?</section>', html, re.S).group(0)
+    assert "Set up releases" in section
+
+
+def test_project_settings_link_a_folder_with_a_recipe_to_its_release_page(client, world):
+    html = client.get(f"/projects/{world['project']}/settings").text
+
+    section = re.search(r'<section[^>]*id="releases".*?</section>', html, re.S).group(0)
+    assert "0.1.0" in section and f'href="/projects/{world["project"]}/release?folder={world["folder"]}"' in section
