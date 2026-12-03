@@ -122,6 +122,8 @@ chmod +x "$work/claude"
 
 echo "Preview of $(git -C "$here" branch --show-current) at http://127.0.0.1:$port"
 cd "$here"
-APO_PREVIEW=1 APO_OFFLINE=1 APO_DB="$work/orchestrator.db" APO_CLAUDE_BIN="$work/claude" APO_POLL_SECONDS=100000 \
+# A worktree borrowing the main checkout's virtualenv would import the main checkout's
+# src through its editable install: put this checkout's first.
+PYTHONPATH="$here/src${PYTHONPATH:+:$PYTHONPATH}" APO_PREVIEW=1 APO_OFFLINE=1 APO_DB="$work/orchestrator.db" APO_CLAUDE_BIN="$work/claude" APO_POLL_SECONDS=100000 \
   APO_PROJECTS_ROOT="$work/projects" APO_DASHBOARD_AUTOSTART= \
   APO_LINEAR_API_KEY= APO_LINEAR_TEAM= exec "$python_bin" -m uvicorn apo.web.app:app --host 127.0.0.1 --port "$port" --reload
