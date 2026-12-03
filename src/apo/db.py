@@ -1929,15 +1929,20 @@ def add_work(
     conn: sqlite3.Connection, project_id: int, kind: str, title: str, detail: str | None = None,
     expected: str | None = None, steps: str | None = None, severity: str = "normal",
     outcome_id: int | None = None, due_on: str | None = None, repository_id: int | None = None,
-    labels: str | list | None = None,
+    labels: str | list | None = None, remind_on: str | None = None,
 ) -> int:
     """The Work tab's New work: a task for an agent, a bug (a task with its report), or
-    an action for you. Everything is checked before anything is written."""
+    an action for you, which remind_on keeps out of sight until 9:00 that day.
+    Everything is checked before anything is written."""
     title = (title or "").strip()
     if not title:
         raise ValueError("Say what needs doing first.")
     if kind not in WORK_KINDS:
         raise ValueError(f"kind must be one of {', '.join(WORK_KINDS)}, got {kind!r}")
+    remind_on = (remind_on or "").strip() or None
+    if remind_on and kind != "me":
+        raise ValueError("Only something for you can wait for a day.")
+    remind_until = snooze_date_until(remind_on) if remind_on else None
     due = _due_date(due_on)
     extra_labels = parse_labels(labels)
     if outcome_id is not None:
@@ -1955,6 +1960,8 @@ def add_work(
         item_id = create_decision_request(conn, project_id=project_id, title=title, question=detail or title,
                                           repository_id=repository_id, kind="action", requested_by="human",
                                           outcome_id=outcome_id)
+        if remind_until:
+            snooze_request(conn, item_id, until=remind_until)
     else:
         item_id = create_task(conn, project_id=project_id, title=title, detail=detail, repository_id=repository_id,
                               outcome_id=outcome_id)
@@ -4238,6 +4245,18 @@ def snooze_preset_until(preset: str, now: datetime | None = None) -> str | None:
     return until.astimezone(timezone.utc).isoformat()
 
 
+def snooze_date_until(day: str, now: datetime | None = None) -> str:
+    """9:00 local on a day after today, as UTC ISO: a snooze or reminder for a day you pick."""
+    local = (now or datetime.now(timezone.utc)).astimezone()
+    try:
+        picked = date.fromisoformat((day or "").strip())
+    except ValueError:
+        raise ValueError("Pick a day for it to come back.") from None
+    if picked <= local.date():
+        raise ValueError("Pick a day after today.")
+    return datetime(picked.year, picked.month, picked.day, 9).astimezone().astimezone(timezone.utc).isoformat()
+
+
 def snooze_request(
     conn: sqlite3.Connection, decision_id: int, until: str | None = None, condition: str | None = None,
 ) -> None:
@@ -4453,6 +4472,7 @@ def now_queue(conn: sqlite3.Connection, project_id: int | None = None) -> dict:
     your_move.sort(key=lambda i: i["score"], reverse=True)
     asks.sort(key=lambda i: i["score"], reverse=True)
     review.sort(key=lambda i: i["since"] or "", reverse=True)
+    snoozed.sort(key=lambda i: (i["snoozed_until"] is None, i["snoozed_until"] or ""))
     quiet["snoozed"] = len(snoozed)
     return {
         "problems": problems, "your_move": your_move, "asks": asks, "in_transit": in_transit, "review": review,

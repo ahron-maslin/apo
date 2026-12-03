@@ -3,7 +3,7 @@
   form returns to, default "/"); item_open_answer (open the answer box, for the
   lightning round).
 #}
-{% from "_macros.html" import icon, ref, due_badge, stuck_badge %}
+{% from "_macros.html" import icon, ref, due_badge, stuck_badge, snooze_day_form %}
 {% from "_project_macros.html" import note_count_badge, close_menu %}
 {% set item_next = item_next or "/" %}
 <article class="now-row kind-{{ item.kind }}" data-key="{{ item.key }}" data-now-row>
@@ -56,17 +56,20 @@
         {% endif %}
         <details class="now-snooze disclosure">
           <summary class="btn btn--ghost btn--sm">{{ icon("clock") }}Snooze</summary>
-          <form method="post" action="/decisions/{{ item.decision.id }}/snooze" class="snooze-menu">
-            <input type="hidden" name="next" value="{{ item_next }}">
-            <button type="submit" name="preset" value="2h" class="btn btn--ghost btn--sm">2 hours</button>
-            <button type="submit" name="preset" value="tonight" class="btn btn--ghost btn--sm">Tonight</button>
-            <button type="submit" name="preset" value="tomorrow" class="btn btn--ghost btn--sm">Tomorrow 9:00</button>
-            <button type="submit" name="preset" value="week" class="btn btn--ghost btn--sm">Next week</button>
-            {% if item.decision.origin_session_id %}
-              <button type="submit" name="preset" value="until_blocks" class="btn btn--ghost btn--sm"
-                      title="Out of the queue while the agent that asked keeps working">Until it blocks</button>
-            {% endif %}
-          </form>
+          <div class="snooze-menu">
+            <form method="post" action="/decisions/{{ item.decision.id }}/snooze" class="snooze-presets">
+              <input type="hidden" name="next" value="{{ item_next }}">
+              <button type="submit" name="preset" value="2h" class="btn btn--ghost btn--sm">2 hours</button>
+              <button type="submit" name="preset" value="tonight" class="btn btn--ghost btn--sm">Tonight</button>
+              <button type="submit" name="preset" value="tomorrow" class="btn btn--ghost btn--sm">Tomorrow 9:00</button>
+              <button type="submit" name="preset" value="week" class="btn btn--ghost btn--sm">Next week</button>
+              {% if item.decision.origin_session_id %}
+                <button type="submit" name="preset" value="until_blocks" class="btn btn--ghost btn--sm"
+                        title="Out of the queue while the agent that asked keeps working">Until it blocks</button>
+              {% endif %}
+            </form>
+            {{ snooze_day_form(item.decision.id, item_next) }}
+          </div>
         </details>
         <details class="now-more row-more menu disclosure">
           <summary class="btn btn--ghost btn--sm" aria-label="More for #{{ item.decision.id }}">…</summary>
