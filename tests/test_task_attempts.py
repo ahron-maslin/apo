@@ -169,3 +169,16 @@ def test_item_page_shows_history_completion_and_retry(setup):
     db.complete_task(conn, task, note="n", outcome="partial", not_done="docs")
     html = client.get(f"/decisions/{task}").text
     assert "Partly done" in html and "docs" in html and "Retried" in html
+
+
+def test_finishing_a_task_doesnt_ask_for_the_merge_to_be_left_for_the_human():
+    """The branch already reaches the human as a merge (the item's page, Ready to merge,
+    the release page), so a merge in left_for_human became a second to-do that nothing
+    closes when the branch lands."""
+    import inspect
+
+    from apo import cli, mcp_server
+    doc = inspect.getdoc(mcp_server.complete_task) or mcp_server.mcp._tool_manager.get_tool("complete_task").description
+    assert "(merge, deploy)" not in doc
+    assert "not the merge" in doc.lower()
+    assert "not the merge" in inspect.getsource(cli).lower()
