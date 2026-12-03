@@ -1631,7 +1631,10 @@ async def api_stream(request: Request):
 def api_notify():
     """Polled by static/notify.js, also from a hidden tab — so it deliberately
     doesn't count as viewing (no live-session reconcile): hooks keep state current."""
-    return db.notifications_due(db.get_connection())
+    conn = db.get_connection()
+    due = db.notifications_due(conn)
+    due["notify"] = release_runner.signins_due(conn) + due["notify"]
+    return due
 
 
 GUIDE_PATH = Path(str(files("apo") / "resources" / "guide.md"))

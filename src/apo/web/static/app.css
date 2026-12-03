@@ -1561,6 +1561,7 @@ form.settings-body { padding: 0; margin: 0; }
 .release-plan { margin: 0; padding-left: 1.25rem; display: flex; flex-direction: column; gap: var(--s-1); font-size: var(--fs-sm); color: var(--text-2); }
 .release-problems .delivery { margin-top: 0; color: var(--tone); }
 .delivery.tone-danger { color: var(--danger); }
+.release-signin { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: var(--s-1) 0; }
 .release-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
 .release-log {
   margin: var(--s-2) 0 0; max-height: 28rem; overflow: auto; padding: var(--s-3); border-radius: 8px;

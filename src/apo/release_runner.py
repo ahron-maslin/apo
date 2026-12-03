@@ -36,6 +36,9 @@ CI_TIMEOUT = 90 * 60
 VERIFY_POLL_SECONDS = 20
 VERIFY_TIMEOUT = 20 * 60
 GH_TIMEOUT = 60
+PUBLISH_TIMEOUT = 15 * 60
+SIGNIN_TIMEOUT = 10 * 60
+_SIGNIN_URL = re.compile(r"https://\S*/(?:auth|login)/\S+")
 _SEP = "\x1f"
 _LABELS = {
     "check": "Check the folder",
@@ -45,6 +48,7 @@ _LABELS = {
     "update": "Move {branch}",
     "tag": "Tag the release",
     "push": "Push to {remote}",
+    "publish": "Publish to npm from here",
     "ci": "Follow {workflow} on GitHub",
     "verify": "Confirm it landed",
     "install": "Install locally",
@@ -192,6 +196,8 @@ def _label(key: str, recipe: release.Recipe) -> str:
 
 def _steps(recipe: release.Recipe, branches: list[str]) -> list[dict]:
     keys = ["check", *(["merge"] if branches else []), "prepare", "test", "update", "tag", "push"]
+    if any(release.publishes_here(t) for t in recipe.targets):
+        keys.append("publish")
     if recipe.workflow:
         keys.append("ci")
     if any(release.target_check(t, "0.0.0") for t in recipe.targets):
@@ -254,6 +260,14 @@ class _Job:
     def finished(self, key: str) -> bool:
         return any(s["key"] == key and s["status"] in ("done", "skipped") for s in self.steps)
 
+    def signin(self, url: str | None) -> None:
+        step = self._step(self.current)
+        if url:
+            step.update(signin=url, detail="Waiting for you to confirm with your security key")
+        else:
+            step.pop("signin", None)
+        self.save()
+
     def detail(self, text: str | None, url: str | None = None) -> None:
         step = self._step(self.current)
         step["detail"] = text
@@ -314,33 +328,60 @@ def _stop_process(proc: subprocess.Popen) -> None:
         pass
 
 
-def _run_tests(command: str, cwd: str, job: _Job) -> int:
-    """The recipe's test command, through the shell, saving its output to the release as
-    it runs. apo's own settings stay out of its environment, so a project's tests (apo's
-    included) can't reach the live data."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("APO_")}
+def _run_logged(command, cwd: str, job: _Job, timeout: float, env: dict | None = None, signin: bool = False,
+                prefix: str = "") -> int:
+    """Run a command, saving its output to the release every few seconds. With signin, a
+    sign-in link in the output goes on the step for you to open, and the command is
+    stopped if nobody confirms in time."""
     fd, log_path = tempfile.mkstemp(prefix="apo-release-", suffix=".log")
     try:
         with os.fdopen(fd, "ab") as sink:
-            proc = subprocess.Popen(command, shell=True, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=sink,
-                                    stderr=subprocess.STDOUT, start_new_session=os.name == "posix")
+            proc = subprocess.Popen(command, shell=isinstance(command, str), cwd=cwd, env=env,
+                                    stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT,
+                                    start_new_session=os.name == "posix")
         started = time.monotonic()
+        asked_at = None
         while True:
             try:
                 code = proc.wait(timeout=POLL_SECONDS)
                 break
             except subprocess.TimeoutExpired:
-                job.output(_read_tail(log_path))
-                if time.monotonic() - started > TEST_TIMEOUT:
+                output = _read_tail(log_path)
+                job.output(prefix + output)
+                if signin and asked_at is None:
+                    found = _SIGNIN_URL.search(output)
+                    if found:
+                        asked_at = time.monotonic()
+                        job.signin(found.group(0))
+                if asked_at is not None and time.monotonic() - asked_at > SIGNIN_TIMEOUT:
                     _stop_process(proc)
                     proc.wait()
-                    job.output(_read_tail(log_path))
-                    raise _Stop(f"The tests ran past {TEST_TIMEOUT // 60} minutes and were stopped. "
-                                f"Nothing was tagged or pushed.") from None
-        job.output(_read_tail(log_path))
+                    raise _Stop(f"Nobody confirmed the sign-in within {_minutes(SIGNIN_TIMEOUT)}, so it was stopped.")
+                if time.monotonic() - started > timeout:
+                    _stop_process(proc)
+                    proc.wait()
+                    raise _Stop(f"It ran past {_minutes(timeout)} and was stopped.")
+        job.output(prefix + _read_tail(log_path))
+        if asked_at is not None:
+            job.signin(None)
         return code
     finally:
         os.unlink(log_path)
+
+
+def _minutes(seconds: float) -> str:
+    minutes = max(1, round(seconds / 60))
+    return f"{minutes} minute{'s' if minutes != 1 else ''}"
+
+
+def _run_tests(command: str, cwd: str, job: _Job) -> int:
+    """The recipe's test command, through the shell. apo's own settings stay out of its
+    environment, so a project's tests (apo's included) can't reach the live data."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("APO_")}
+    try:
+        return _run_logged(command, cwd, job, TEST_TIMEOUT, env=env)
+    except _Stop as stop:
+        raise _Stop(f"The tests: {stop} Nothing was tagged or pushed.") from None
 
 
 def _last_output_line(text: str) -> str | None:
@@ -454,6 +495,57 @@ def _before_push(r: _Release) -> None:
     r.commit = release_sha
     job.done(f"{branch} and {tag}" + (f"; the tag starts {recipe.workflow}" if recipe.workflow else ""))
     job.save(commit_sha=release_sha)
+
+
+def _publish_here(r: _Release) -> None:
+    """npm publish from a checkout of the tag, for a package CI can't publish yet (npm
+    trusted publishing needs the package to exist). An account with a security key
+    gets a link to confirm in; npm waits for it, and so does this."""
+    job = r.job
+    targets = [t for t in r.recipe.targets if release.publishes_here(t)]
+    job.begin("publish")
+    scratch, checkout = _scratch_checkout(r.path, r.tag)
+    try:
+        before = job.log
+        command = release.install_dependencies_command(checkout)
+        try:
+            code = _run_logged(command, checkout, job, INSTALL_TIMEOUT, prefix=f"{before}\n$ {' '.join(command)}\n")
+        except _Stop as stop:
+            raise _Stop(f"Installing the package's dependencies: {stop} The tag is pushed; Retry publishes again.") from None
+        if code != 0:
+            raise _Stop(f"Installing the package's dependencies failed: {_last_output_line(job.log)}. "
+                        f"The tag is pushed; Retry publishes again.")
+        for target in targets:
+            command = release.publish_command(target)
+            try:
+                code = _run_logged(command, checkout, job, PUBLISH_TIMEOUT, signin=True,
+                                   prefix=f"{job.log}\n$ {' '.join(command)}\n")
+            except _Stop as stop:
+                raise _Stop(f"npm publish of {target.package}: {stop} The tag is pushed; Retry asks again.") from None
+            if code != 0:
+                raise _Stop(f"npm publish of {target.package} failed: {_last_output_line(job.log)}. "
+                            f"The tag is pushed; Retry publishes again.")
+        job.done(", ".join(f"Published {t.package}@{r.version} to npm" for t in targets))
+    finally:
+        _remove_scratch(r.path, scratch)
+
+
+def signins_due(conn) -> list[dict]:
+    """Browser notifications for releases waiting on you to confirm a sign-in, once each.
+    They skip the interruption budget: you started the release and it's stuck on you."""
+    found = []
+    for row in conn.execute("SELECT id FROM releases WHERE status = 'running'").fetchall():
+        item = db.get_release(conn, row["id"])
+        for step in item["steps"]:
+            if step.get("signin") and step["status"] == "running":
+                key = f"release-signin:{item['id']}:{step['signin']}"
+                if db.get_ui_state(conn, key):
+                    continue
+                db.set_ui_state(conn, key, _now())
+                found.append({"key": f"release-{item['id']}-signin", "href": f"/releases/{item['id']}",
+                              "title": f"Confirm the npm publish of {item['version']}",
+                              "body": "npm is waiting for your security key. Open the release to confirm."})
+    return found
 
 
 def _gh_api(path: str, endpoint: str) -> str | None:
@@ -578,7 +670,7 @@ def _install(r: _Release) -> None:
     job.done(", ".join(release.target_label(t) for t in installs))
 
 
-_AFTER_PUSH = (("ci", _follow_ci), ("verify", _confirm_targets), ("install", _install))
+_AFTER_PUSH = (("publish", _publish_here), ("ci", _follow_ci), ("verify", _confirm_targets), ("install", _install))
 
 
 def run(release_id: int) -> None:

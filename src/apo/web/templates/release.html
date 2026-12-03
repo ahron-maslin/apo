@@ -45,6 +45,12 @@
           <span class="step-marker">{{ icon("x" if s.status == "failed" else "check") }}</span>
           <div>
             <div class="step-title">{{ s.label }}{% if s.status == "skipped" %} <span class="muted">(skipped)</span>{% endif %}</div>
+            {% if s.signin and s.status == "running" %}
+              <div class="release-signin">
+                <a class="btn btn--primary btn--sm" href="{{ s.signin }}" target="_blank" rel="noopener">{{ icon("external") }}Confirm with your security key</a>
+                <span class="field-hint">Opens npm in a new tab. The release carries on by itself once you confirm.</span>
+              </div>
+            {% endif %}
             {% if s.detail or s.url %}<div class="step-meta">{{ s.detail or "" }}{% if s.url %} · <a href="{{ s.url }}" target="_blank" rel="noopener">on GitHub</a>{% endif %}</div>{% endif %}
           </div>
         </li>

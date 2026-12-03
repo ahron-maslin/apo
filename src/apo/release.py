@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import quote
 
+from apo import config
+
 if sys.version_info >= (3, 11):
     import tomllib
 else:
@@ -26,7 +28,7 @@ _VERSION = r"\d+\.\d+\.\d+"
 _TOP_KEYS = ("branch", "remote", "tag", "test", "version", "ci", "targets")
 _TARGET_KEYS = {
     "pypi": ("package",),
-    "npm": ("package",),
+    "npm": ("package", "publish", "access"),
     "site": ("url", "contains", "name"),
     "local-install": ("package", "venv", "restart_dashboard"),
 }
@@ -52,6 +54,8 @@ class Target:
     name: str | None = None
     venv: str | None = None
     restart_dashboard: bool = False
+    publish: str = "ci"
+    access: str | None = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +128,12 @@ def _target(entry, index: int) -> Target:
     restart = entry.get("restart_dashboard", False)
     if not isinstance(restart, bool):
         raise RecipeError(f"{where} ({kind}): restart_dashboard should be true or false.")
+    if fields.get("publish") not in (None, "ci", "local"):
+        raise RecipeError(f"{where} (npm): publish should be \"ci\" (the workflow publishes it, the default) "
+                          f"or \"local\" (the release runs npm publish here).")
+    if fields.get("access") not in (None, "public", "restricted"):
+        raise RecipeError(f"{where} (npm): access should be \"public\" or \"restricted\".")
+    fields["publish"] = fields.get("publish") or "ci"
     return Target(kind=kind, restart_dashboard=restart, **fields)
 
 
@@ -241,6 +251,25 @@ def target_check(target: Target, version: str) -> dict | None:
     return None
 
 
+def publishes_here(target: Target) -> bool:
+    return target.kind == "npm" and target.publish == "local"
+
+
+def npm_bin() -> str:
+    return config.setting("NPM_BIN") or "npm"
+
+
+def publish_command(target: Target) -> list[str]:
+    """npm publish with the browser sign-in: an account with a security key gets a link
+    to confirm in, and npm waits for it."""
+    return [npm_bin(), "publish", "--auth-type=web", *(["--access", target.access] if target.access else [])]
+
+
+def install_dependencies_command(checkout) -> list[str]:
+    """What a fresh checkout needs before npm publish can build it."""
+    return [npm_bin(), "ci" if (Path(checkout) / "package-lock.json").is_file() else "install"]
+
+
 def _venv(target: Target) -> Path:
     return Path(target.venv).expanduser()
 
@@ -310,6 +339,8 @@ def plan(recipe: Recipe, repo_path, part: str = "patch") -> dict:
         if target.kind == "local-install":
             entry["install"] = install_command(target, repo_path, tag)
             entry["restart_dashboard"] = target.restart_dashboard
+        if publishes_here(target):
+            entry["publish_here"] = publish_command(target)
         targets.append(entry)
     return {
         "current": current, "next": new, "part": part, "tag": tag,
@@ -333,6 +364,9 @@ def describe(release_plan: dict) -> str:
     if not p["targets"]:
         lines.append("  Lands on: nothing yet; the release only tags and pushes")
     else:
+        for target in p["targets"]:
+            if "publish_here" in target:
+                lines.append(f"  Publishes here: {' '.join(target['publish_here'])} (npm asks for your security key)")
         lines.append("  Lands on:")
         for target in p["targets"]:
             if "check" in target:

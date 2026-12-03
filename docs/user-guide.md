@@ -503,6 +503,7 @@ A project says how it releases in `.apo/release.toml`, a file in its repo: where
 - **Published targets:** each comes with its own check that the new version landed. For PyPI and npm, the registry has that version. For a site, the address answers, and contains `contains` if you gave it.
 - **A local install:** installs the release's tag from the repo into its virtualenv, along with any dependencies the release added. `restart_dashboard = true` restarts apo's dashboard afterwards; apo's own recipe uses it.
 - **Where it's pushed:** `branch` (default `main`) and `remote` (default `origin`).
+- **Publishing to npm from here:** by default an npm target is published by the workflow the tag starts. `publish = "local"` makes the release run `npm publish` itself instead, from a checkout of the tag, after the push. A new package needs this for its first release, since npm only lets you set up trusted publishing for a package that already exists. `access = "public"` publishes a scoped package publicly.
 
 ### The Release button
 
@@ -518,11 +519,12 @@ The button waits while the main branch has uncommitted changes, is behind its re
 1. Checks the folder again, fetching from the remote first.
 2. In a scratch checkout of the main branch: merges the ticked branches, sets the new version, commits "Release X.Y.Z" with the notes, and runs the tests.
 3. Only if the tests pass: moves the main branch to that commit (where it's checked out, which must still be clean), tags it, and pushes the branch and the tag together, so the remote gets both or neither.
-4. If the recipe names a `workflow`: follows the run the tag started on GitHub, job by job, with a link to it. This uses `gh`; without it (or signed out) the step is skipped.
-5. Asks each published target for the new version until it has it: PyPI, npm, a site. Registries can lag, so it keeps asking for up to 20 minutes.
-6. Installs into each local virtualenv, then restarts the dashboard if the recipe asks. This comes last because the restart ends the release.
+4. For an npm target with `publish = "local"`: installs the package's dependencies and runs `npm publish`. If your npm account uses a security key, npm prints a link to confirm in. The release page shows it as **Confirm with your security key**, which opens npm in a new tab, and any open apo tab notifies you (with notifications on). npm notices the confirmation by itself and the release carries on; if nobody confirms within 10 minutes, it stops and **Retry** asks again.
+5. If the recipe names a `workflow`: follows the run the tag started on GitHub, job by job, with a link to it. This uses `gh`; without it (or signed out) the step is skipped.
+6. Asks each published target for the new version until it has it: PyPI, npm, a site. Registries can lag, so it keeps asking for up to 20 minutes.
+7. Installs into each local virtualenv, then restarts the dashboard if the recipe asks. This comes last because the restart ends the release.
 
-Up to the push, a failed step leaves the main branch exactly as it was: nothing is merged, tagged or pushed, so **Release again** once it's fixed. After the push, **Retry from where it stopped** picks up at the step that stopped (the workflow, the check that it landed, or the install), without pushing again. Either way, **Hand to an agent** files a task in the folder with the error, every step's outcome and the last output, and the release links to it. A folder releases one at a time, and a preview dashboard never releases. If the dashboard stops mid-release, the release shows as cut off.
+Up to the push, a failed step leaves the main branch exactly as it was: nothing is merged, tagged or pushed, so **Release again** once it's fixed. After the push, **Retry from where it stopped** picks up at the step that stopped (the npm publish, the workflow, the check that it landed, or the install), without pushing again. Either way, **Hand to an agent** files a task in the folder with the error, every step's outcome and the last output, and the release links to it. A folder releases one at a time, and a preview dashboard never releases. If the dashboard stops mid-release, the release shows as cut off.
 
 ## For agents
 
