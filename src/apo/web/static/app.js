@@ -488,6 +488,19 @@
     search.select();
   });
 
+  // Release page: ticking a branch to merge adds its item's line (data-note) to the notes;
+  // unticking takes it back out.
+  document.addEventListener("change", function (event) {
+    var box = event.target;
+    if (!box.matches || !box.matches("input[name=branches][data-note]")) return;
+    var notes = document.getElementById("release-notes");
+    if (!notes) return;
+    var line = box.getAttribute("data-note");
+    var lines = notes.value.split("\n").filter(function (l) { return l !== line; });
+    if (box.checked) lines.push(line);
+    notes.value = lines.join("\n").replace(/^\n+|\n+$/g, "");
+  });
+
   // <select data-navigate>: each option's value is a page to open.
   document.addEventListener("change", function (event) {
     var field = event.target;

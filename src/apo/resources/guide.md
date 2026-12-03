@@ -514,14 +514,14 @@ A folder without a recipe can have one written for it. **Set up releases**, on t
 - File what only you can do as actions, each with its link and the values to enter: the PyPI or npm trusted publisher, Cloudflare's API token as a repository secret.
 - Check it with `apo release check`, and commit it.
 
-One setup task is open per folder at a time; the button links to it while it is.
+One setup task is open per folder at a time; the button links to it while it is. Once the agent has finished, its branch carries the recipe: the release page shows **Merge** for that branch instead of the button, and after the merge it can release. A project's first release needs its recipe on the main branch already, since that's what the page plans from.
 
 ### The Release button
 
 A project with a recipe has a **Release** section on its Overview: the version now, the latest release, and **Release…**. The release page shows what would happen before anything does:
 
 - **Version:** patch, minor or major, each with the version it makes.
-- **Merge first:** branches with work the main branch doesn't have yet. Those whose item is finished come ticked.
+- **Merge first:** branches with work the main branch doesn't have yet. None comes ticked, since a release publishes what it merges: tick the ones you've looked at. Ticking a branch adds its item to the notes; unticking takes it out.
 - **What ships:** the items and commits since the last release tag, and release notes made from them. Edit the notes as you like: they go in the release commit and the tag.
 - **What it does:** the exact test command, the tag, where it pushes, and any local install.
 

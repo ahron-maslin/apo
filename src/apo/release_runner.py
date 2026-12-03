@@ -174,6 +174,7 @@ def release_page(conn, project_id: int, repository_id: int, part: str = "patch")
     try:
         recipe = release.load_recipe(path)
         if recipe is None:
+            page["recipe_branch"] = recipe_waiting(conn, project_id, path)
             return page
         page["recipe"] = recipe
         page["plan"] = plan = release.plan(recipe, path, part if part in release.PARTS else "patch")
@@ -185,10 +186,23 @@ def release_page(conn, project_id: int, repository_id: int, part: str = "patch")
     page["shipping"] = shipping(conn, project_id, path, recipe)
     branches = [b for b in changelog.mergeable_branches(path)["branches"] if not b["unrelated"]]
     items = db.items_by_branch(conn, project_id, [b["branch"] for b in branches])
-    page["ready"] = [{**b, "item": items.get(b["branch"])} for b in branches]
-    finished = [b["item"] for b in page["ready"] if b["item"]]
-    page["notes"] = default_notes(_with(page["shipping"]["items"], finished), page["shipping"]["commits"])
+    page["ready"] = [{**b, "item": items.get(b["branch"]),
+                      "note": f"- {items[b['branch']]['title']} (#{items[b['branch']]['id']})" if b["branch"] in items else None}
+                     for b in branches]
+    page["notes"] = default_notes(page["shipping"]["items"], page["shipping"]["commits"])
     return page
+
+
+def recipe_waiting(conn, project_id: int, path: str) -> dict | None:
+    """An unmerged branch that adds a recipe: set-up work finished but not merged yet,
+    so merging it is the next step, not filing another setup task."""
+    for b in changelog.mergeable_branches(path)["branches"]:
+        if b["unrelated"]:
+            continue
+        found = _git(path, "cat-file", "-e", f"refs/heads/{b['branch']}:{release.RECIPE_PATH}")
+        if found.returncode == 0:
+            return {**b, "item": db.items_by_branch(conn, project_id, [b["branch"]]).get(b["branch"])}
+    return None
 
 
 def _label(key: str, recipe: release.Recipe) -> str:
@@ -894,7 +908,7 @@ def folder_releases(conn, project_id: int, folders: list[dict]) -> list[dict]:
         if root is None or os.path.realpath(root) in seen:
             continue
         seen.add(os.path.realpath(root))
-        entry = {"folder": folder, "has_recipe": False, "current": None, "error": None,
+        entry = {"folder": folder, "has_recipe": False, "current": None, "error": None, "recipe_branch": None,
                  "last": next((r for r in latest if r["repository_id"] == folder["id"]), None),
                  "setup": _open_setup_task(conn, project_id, folder["id"])}
         try:
@@ -902,6 +916,8 @@ def folder_releases(conn, project_id: int, folders: list[dict]) -> list[dict]:
             if recipe is not None:
                 entry["has_recipe"] = True
                 entry["current"] = release.current_version(recipe, folder["local_path"])
+            else:
+                entry["recipe_branch"] = recipe_waiting(conn, project_id, folder["local_path"])
         except release.RecipeError as exc:
             entry["has_recipe"], entry["error"] = True, str(exc)
         found.append(entry)

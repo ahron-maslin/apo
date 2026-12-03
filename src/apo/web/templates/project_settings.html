@@ -152,6 +152,9 @@
             {% elif r.has_recipe %}
               <p class="field-hint">Version {{ r.current }}{% if r.last %} · {{ release_line(r.last) }}{% endif %}
                 · <a href="/projects/{{ p.id }}/release?folder={{ r.folder.id }}">Release…</a></p>
+            {% elif r.recipe_branch %}
+              <p class="field-hint">A recipe is waiting on <code>{{ r.recipe_branch.branch }}</code>.
+                <a href="/projects/{{ p.id }}/release?folder={{ r.folder.id }}">Merge it from the release page</a>.</p>
             {% elif r.setup %}
               <p class="field-hint">Being set up: <a href="/decisions/{{ r.setup.id }}">#{{ r.setup.id }} {{ r.setup.title }}</a></p>
             {% else %}

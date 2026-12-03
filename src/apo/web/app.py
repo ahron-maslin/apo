@@ -1212,7 +1212,7 @@ async def merge_branch_route(project_id: int, repository: int = Form(...), branc
 
 @app.get("/projects/{project_id}/release")
 def release_form(request: Request, project_id: int, folder: int | None = None, part: str = "patch",
-                 release_error: str = ""):
+                 release_error: str = "", merge_error: str = ""):
     """What a release of one of the project's folders would do, and the button that does it."""
     conn = db.get_connection()
     ctx = _project_context(conn, project_id, "overview")
@@ -1225,6 +1225,7 @@ def release_form(request: Request, project_id: int, folder: int | None = None, p
         raise HTTPException(status_code=404, detail=str(exc)) from None
     return templates.TemplateResponse(request, "release_new.html", {
         **ctx, **page, "part": page["plan"]["part"] if page["plan"] else part, "release_error": release_error,
+        "merge_error": merge_error,
         "releases": [r for r in db.list_releases(conn, project_id) if r["repository_id"] == folder_id],
     })
 

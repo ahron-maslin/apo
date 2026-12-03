@@ -10,6 +10,7 @@
       <span class="hint">{{ folder.local_path | home }}</span>
     </div>
 
+    {% if merge_error %}<p class="delivery tone-danger">{{ icon("alert") }}<span>Couldn't merge: {{ merge_error }}</span></p>{% endif %}
     {% if release_error %}<p class="delivery tone-danger">{{ icon("alert") }}<span>{{ release_error }}</span></p>{% endif %}
 
     {% if error %}
@@ -17,7 +18,15 @@
     {% elif not recipe %}
       <p class="delivery">{{ icon("info") }}<span>This folder has no <code>.apo/release.toml</code> saying how it releases.
         The <a href="/guide#releases">guide</a> shows what goes in one.</span></p>
-      {% if setup %}
+      {% if recipe_branch %}
+        <p class="delivery">{{ icon("info") }}<span>A recipe is waiting on <code>{{ recipe_branch.branch }}</code>{% if recipe_branch.item %} (<a href="/decisions/{{ recipe_branch.item.id }}">{{ ref(recipe_branch.item.id) }}{{ recipe_branch.item.title }}</a>){% endif %}. Merge it and this page can release.</span></p>
+        <form method="post" action="/projects/{{ p.id }}/branches/merge" class="release-actions">
+          <input type="hidden" name="repository" value="{{ folder.id }}">
+          <input type="hidden" name="branch" value="{{ recipe_branch.branch }}">
+          <input type="hidden" name="next" value="/projects/{{ p.id }}/release?folder={{ folder.id }}">
+          <button type="submit" class="btn btn--primary btn--sm">{{ icon("git") }}Merge {{ recipe_branch.branch }}</button>
+        </form>
+      {% elif setup %}
         <p class="delivery">{{ icon("zap") }}<span>Being set up: <a href="/decisions/{{ setup.id }}">{{ ref(setup.id) }}{{ setup.title }}</a></span></p>
       {% else %}
         <form method="post" action="/projects/{{ p.id }}/release/setup" class="release-actions">
@@ -50,12 +59,12 @@
           <h3 class="release-heading">Merge first</h3>
           <ul class="release-branches">
             {% for b in ready %}
-              <li><label class="inline-check"><input type="checkbox" name="branches" value="{{ b.branch }}"{% if b.item %} checked{% endif %}>
+              <li><label class="inline-check"><input type="checkbox" name="branches" value="{{ b.branch }}"{% if b.note %} data-note="{{ b.note }}"{% endif %}>
                 <code>{{ b.branch }}</code>{% if b.item %} <a href="/decisions/{{ b.item.id }}">{{ ref(b.item.id) }}{{ b.item.title }}</a>{% endif %}
                 <span class="muted">{{ b.ahead }} commit{{ "s" if b.ahead != 1 }}{% if b.conflicts %} · likely to conflict in {{ b.conflicts | join(", ") }}{% endif %}</span></label></li>
             {% endfor %}
           </ul>
-          <p class="field-hint">Ticked branches with finished work are merged into the release. A conflict stops it.</p>
+          <p class="field-hint">Nothing is ticked until you tick it. A ticked branch is merged into the release and its item joins the notes. A conflict stops it.</p>
         </div>
         {% endif %}
 
