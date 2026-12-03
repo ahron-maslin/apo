@@ -9,6 +9,7 @@ dashboard. Each step is recorded on the release's row as it goes, for its page.
 """
 import json
 import os
+import pty
 import re
 import shlex
 import shutil
@@ -332,12 +333,13 @@ class _Job:
     def finished(self, key: str) -> bool:
         return any(s["key"] == key and s["status"] in ("done", "skipped") for s in self.steps)
 
-    def signin(self, url: str | None) -> None:
+    def signin(self, url: str | None, kind: str = "confirm") -> None:
         step = self._step(self.current)
         if url:
-            step.update(signin=url, detail="Waiting for you to confirm with your security key")
+            step.update(signin=url, signin_kind=kind, detail=_SIGNIN_ASKS[kind][0])
         else:
             step.pop("signin", None)
+            step.pop("signin_kind", None)
         self.save()
 
     def detail(self, text: str | None, url: str | None = None) -> None:
@@ -389,6 +391,35 @@ def _remove_scratch(path: str, scratch: str) -> None:
     shutil.rmtree(scratch, ignore_errors=True)
 
 
+_TERMINAL_NOISE = re.compile(rb"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
+_OTP_PROMPT = "Enter OTP:"
+_SIGNIN_ASKS = {
+    "confirm": ("Waiting for you to confirm with your security key", "Confirm the npm publish of {version}",
+                "npm is waiting for your security key. Open the release to confirm."),
+    "login": ("Waiting for you to sign in to npm", "Sign in to npm to publish {version}",
+              "npm isn't signed in on this machine. Open the release to sign in."),
+}
+
+
+def _pump(terminal: int, log_path: str) -> threading.Thread:
+    """Copy what a command prints to its terminal into the log, as plain lines."""
+    def run() -> None:
+        with open(log_path, "ab") as sink:
+            while True:
+                try:
+                    data = os.read(terminal, 4096)
+                except OSError:
+                    break
+                if not data:
+                    break
+                sink.write(_TERMINAL_NOISE.sub(b"", data).replace(b"\r\n", b"\n").replace(b"\r", b"\n"))
+                sink.flush()
+        os.close(terminal)
+    reader = threading.Thread(target=run, daemon=True)
+    reader.start()
+    return reader
+
+
 def _read_tail(log_path: str) -> str:
     with open(log_path, "rb") as log:
         log.seek(0, os.SEEK_END)
@@ -406,17 +437,32 @@ def _stop_process(proc: subprocess.Popen) -> None:
         pass
 
 
-def _run_logged(command, cwd: str, job: _Job, timeout: float, env: dict | None = None, signin: bool = False,
-                prefix: str = "") -> int:
-    """Run a command, saving its output to the release every few seconds. With signin, a
-    sign-in link in the output goes on the step for you to open, and the command is
-    stopped if nobody confirms in time."""
+def _run_logged(command, cwd: str, job: _Job, timeout: float, env: dict | None = None, signin: str | None = None,
+                prefix: str = "", terminal: bool = False) -> int:
+    """Run a command, saving its output to the release every few seconds. With signin
+    ("confirm" or "login"), a sign-in link in the output goes on the step for you to open,
+    and the command is stopped if nobody confirms in time. terminal runs it in a
+    pseudo-terminal: npm offers its link instead of an OTP prompt only to a terminal."""
     fd, log_path = tempfile.mkstemp(prefix="apo-release-", suffix=".log")
+    reader = None
     try:
-        with os.fdopen(fd, "ab") as sink:
-            proc = subprocess.Popen(command, shell=isinstance(command, str), cwd=cwd, env=env,
-                                    stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT,
-                                    start_new_session=os.name == "posix")
+        if terminal and os.name == "posix":
+            os.close(fd)
+            ours, theirs = pty.openpty()
+            try:
+                proc = subprocess.Popen(command, shell=isinstance(command, str), cwd=cwd, env=env,
+                                        stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True)
+            except BaseException:
+                os.close(ours)
+                raise
+            finally:
+                os.close(theirs)
+            reader = _pump(ours, log_path)
+        else:
+            with os.fdopen(fd, "ab") as sink:
+                proc = subprocess.Popen(command, shell=isinstance(command, str), cwd=cwd, env=env,
+                                        stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT,
+                                        start_new_session=os.name == "posix")
         started = time.monotonic()
         asked_at = None
         while True:
@@ -426,11 +472,18 @@ def _run_logged(command, cwd: str, job: _Job, timeout: float, env: dict | None =
             except subprocess.TimeoutExpired:
                 output = _read_tail(log_path)
                 job.output(prefix + output)
+                if terminal and _OTP_PROMPT in output:
+                    _stop_process(proc)
+                    proc.wait()
+                    raise _Stop("npm asked for a one-time password from an authenticator app, which apo can't type "
+                                "in for you. npm offers a link to confirm in instead only when the account's two-factor "
+                                "uses a security key or passkey: add one on npmjs.com, or publish this version yourself "
+                                "with npm publish --otp=<code> from the tag.")
                 if signin and asked_at is None:
                     found = _SIGNIN_URL.search(output)
                     if found:
                         asked_at = time.monotonic()
-                        job.signin(found.group(0))
+                        job.signin(found.group(0), signin)
                 if asked_at is not None and time.monotonic() - asked_at > SIGNIN_TIMEOUT:
                     _stop_process(proc)
                     proc.wait()
@@ -439,11 +492,15 @@ def _run_logged(command, cwd: str, job: _Job, timeout: float, env: dict | None =
                     _stop_process(proc)
                     proc.wait()
                     raise _Stop(f"It ran past {_minutes(timeout)} and was stopped.")
+        if reader:
+            reader.join(5)
         job.output(prefix + _read_tail(log_path))
         if asked_at is not None:
             job.signin(None)
         return code
     finally:
+        if reader:
+            reader.join(5)
         os.unlink(log_path)
 
 
@@ -584,6 +641,13 @@ def _before_push(r: _Release) -> None:
     job.save(commit_sha=release_sha)
 
 
+def _npm_env() -> dict:
+    """npm in a terminal, printing its links rather than opening a browser, without colours
+    or a progress bar to clutter the output."""
+    return {**os.environ, "npm_config_browser": "false", "npm_config_color": "false",
+            "npm_config_progress": "false", "NO_COLOR": "1", "TERM": "dumb"}
+
+
 def _publish_here(r: _Release) -> None:
     """npm publish from a checkout of the tag, for a package CI can't publish yet (npm
     trusted publishing needs the package to exist). An account with a security key
@@ -598,8 +662,8 @@ def _publish_here(r: _Release) -> None:
         if whoami.returncode != 0:
             command = release.npm_login_command()
             try:
-                code = _run_logged(command, checkout, job, SIGNIN_TIMEOUT + 60, signin=True,
-                                   prefix=f"{job.log}\n$ {' '.join(command)}\n")
+                code = _run_logged(command, checkout, job, SIGNIN_TIMEOUT + 60, env=_npm_env(), signin="login",
+                                   prefix=f"{job.log}\n$ {' '.join(command)}\n", terminal=True)
             except _Stop as stop:
                 raise _Stop(f"Signing in to npm: {stop} The tag is pushed; Retry asks again.") from None
             if code != 0:
@@ -616,7 +680,8 @@ def _publish_here(r: _Release) -> None:
         for target in targets:
             command = release.publish_command(target)
             try:
-                code = _run_logged(command, checkout, job, PUBLISH_TIMEOUT, signin=True,
+                code = _run_logged(command, checkout, job, PUBLISH_TIMEOUT, env=_npm_env(), signin="confirm",
+                                   terminal=True,
                                    prefix=f"{job.log}\n$ {' '.join(command)}\n")
             except _Stop as stop:
                 raise _Stop(f"npm publish of {target.package}: {stop} The tag is pushed; Retry asks again.") from None
@@ -641,9 +706,9 @@ def signins_due(conn) -> list[dict]:
                 if db.get_ui_state(conn, key):
                     continue
                 db.set_ui_state(conn, key, _now())
+                _, title, body = _SIGNIN_ASKS[step.get("signin_kind") or "confirm"]
                 found.append({"key": f"release-{item['id']}-signin", "href": f"/releases/{item['id']}",
-                              "title": f"Confirm the npm publish of {item['version']}",
-                              "body": "npm is waiting for your security key. Open the release to confirm."})
+                              "title": title.format(version=item["version"]), "body": body})
     return found
 
 

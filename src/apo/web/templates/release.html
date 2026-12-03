@@ -47,7 +47,7 @@
             <div class="step-title">{{ s.label }}{% if s.status == "skipped" %} <span class="muted">(skipped)</span>{% endif %}</div>
             {% if s.signin and s.status == "running" %}
               <div class="release-signin">
-                <a class="btn btn--primary btn--sm" href="{{ s.signin }}" target="_blank" rel="noopener">{{ icon("external") }}Confirm with your security key</a>
+                <a class="btn btn--primary btn--sm" href="{{ s.signin }}" target="_blank" rel="noopener">{{ icon("external") }}{% if s.signin_kind == "login" %}Sign in to npm{% else %}Confirm with your security key{% endif %}</a>
                 <span class="field-hint">Opens npm in a new tab. The release carries on by itself once you confirm.</span>
               </div>
             {% endif %}

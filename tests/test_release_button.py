@@ -847,7 +847,8 @@ def test_a_publish_signs_in_to_npm_first_when_it_isnt(client, world, npm):
     row, step = _waiting_for_signin(release_id)
 
     assert step["signin"] == "https://www.npmjs.com/login?next=/login/cli/xyz-789", row["error"]
-    assert "Confirm with your security key" in client.get(f"/releases/{release_id}").text
+    assert "Sign in to npm" in client.get(f"/releases/{release_id}").text
+    assert release_runner.signins_due(conn)[0]["title"].startswith("Sign in to npm")
     npm["approve"]()
     worker.join(30)
     row = db.get_release(conn, release_id)
