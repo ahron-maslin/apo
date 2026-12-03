@@ -487,11 +487,37 @@ FAKE_NPM = '''#!/bin/sh
 echo "$@" >> "$FAKE_NPM_LOG"
 case "$1" in
   ci|install) echo "added 1 package"; exit 0 ;;
+  whoami)
+    if [ -f "$FAKE_NPM_SIGNED_IN" ]; then echo "demo"; exit 0; fi
+    echo "npm error code E401" >&2
+    echo "npm error 401 Unauthorized - GET https://registry.npmjs.org/-/whoami" >&2
+    echo "npm error A complete log of this run can be found in: /tmp/npm-debug.log" >&2
+    exit 1 ;;
+  login)
+    echo "Login at:"
+    echo "https://www.npmjs.com/login?next=/login/cli/xyz-789"
+    i=0
+    while [ ! -f "$FAKE_NPM_APPROVED" ]; do
+      i=$((i + 1)); [ $i -gt 600 ] && exit 1
+      sleep 0.05
+    done
+    touch "$FAKE_NPM_SIGNED_IN"
+    echo "Logged in on https://registry.npmjs.org/."
+    exit 0 ;;
   publish)
     echo "npm notice Publishing to https://registry.npmjs.org/ with tag latest"
+    if [ "$FAKE_NPM_FAIL" = "404" ]; then
+      echo "npm error code E404" >&2
+      echo "npm error 404 Not Found - PUT https://registry.npmjs.org/thing - Not found" >&2
+      echo "npm error 404" >&2
+      echo "npm error 404  'thing@0.1.1' is not in this registry." >&2
+      echo "npm error A complete log of this run can be found in: /tmp/npm-debug.log" >&2
+      exit 1
+    fi
     if [ -n "$FAKE_NPM_FAIL" ]; then
       echo "npm ERR! code E403" >&2
       echo "npm ERR! 403 Forbidden - You cannot publish over the previously published versions" >&2
+      echo "npm ERR! A complete log of this run can be found in: /tmp/npm-debug.log" >&2
       exit 1
     fi
     echo "Authenticate your account at:"
@@ -513,7 +539,9 @@ def npm(world, monkeypatch, tmp_path):
     fake.parent.mkdir()
     fake.write_text(FAKE_NPM)
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
-    approved, log = tmp_path / "approved", tmp_path / "npm.log"
+    approved, log, signed_in = tmp_path / "approved", tmp_path / "npm.log", tmp_path / "signed-in"
+    signed_in.write_text("yes")
+    monkeypatch.setenv("FAKE_NPM_SIGNED_IN", str(signed_in))
     monkeypatch.setenv("APO_NPM_BIN", str(fake))
     monkeypatch.setenv("FAKE_NPM_APPROVED", str(approved))
     monkeypatch.setenv("FAKE_NPM_LOG", str(log))
@@ -522,7 +550,7 @@ def npm(world, monkeypatch, tmp_path):
                         lambda check, repo_path=None: release_runner.verify.Result(True, "returned 200"))
     _commit(world["repo"], "Publish to npm", **{".apo/release.toml": NPM_RECIPE,
                                                  "package.json": '{\n  "name": "thing",\n  "version": "0.1.0"\n}\n'})
-    return {"approve": lambda: approved.write_text("yes"), "log": log}
+    return {"approve": lambda: approved.write_text("yes"), "log": log, "sign_out": signed_in.unlink}
 
 
 def _waiting_for_signin(release_id, seconds=20):
@@ -562,7 +590,7 @@ def test_a_local_npm_publish_waits_for_your_security_key_then_publishes(client, 
     assert _step(row, "publish")["detail"] == "Published thing@0.1.1 to npm" and not _step(row, "publish").get("signin")
     assert _step(row, "verify")["status"] == "done"
     calls = npm["log"].read_text().splitlines()
-    assert calls[0] == "install" and calls[1] == "publish --auth-type=web --access public"
+    assert calls == ["whoami", "install", "publish --auth-type=web --access public"]
 
 
 def test_nobody_confirming_stops_the_publish_and_retry_asks_again(world, npm, monkeypatch):
@@ -795,3 +823,43 @@ def test_a_failed_release_shows_its_error_with_line_breaks(client, world):
     assert re.search(r'<p class="delivery tone-danger release-error">', html)
     css = (Path(release_runner.__file__).parent / "web" / "static" / "app.css").read_text()
     assert re.search(r"\.release-error\s*\{[^}]*white-space:\s*pre-line", css)
+
+
+def test_a_publish_signs_in_to_npm_first_when_it_isnt(client, world, npm):
+    import threading
+    npm["sign_out"]()
+    conn = db.get_connection()
+    release_id = release_runner.create(conn, world["project"], world["folder"])
+    worker = threading.Thread(target=release_runner.run, args=(release_id,))
+    worker.start()
+
+    row, step = _waiting_for_signin(release_id)
+
+    assert step["signin"] == "https://www.npmjs.com/login?next=/login/cli/xyz-789", row["error"]
+    assert "Confirm with your security key" in client.get(f"/releases/{release_id}").text
+    npm["approve"]()
+    worker.join(30)
+    row = db.get_release(conn, release_id)
+    assert row["status"] == "done", row["error"]
+    assert npm["log"].read_text().splitlines()[:2] == ["whoami", "login --auth-type=web"]
+
+
+@pytest.mark.parametrize("fail, says", [
+    ("1", "403 Forbidden - You cannot publish over the previously published versions"),
+    ("404", "404 Not Found - PUT https://registry.npmjs.org/thing"),
+])
+def test_a_failed_npm_publish_says_npms_error_not_where_its_log_is(world, npm, monkeypatch, fail, says):
+    monkeypatch.setenv("FAKE_NPM_FAIL", fail)
+
+    row = _release(world)
+
+    assert row["status"] == "failed" and says in row["error"]
+    assert "A complete log" not in row["error"]
+
+
+def test_an_npm_404_on_publish_says_what_it_usually_means(world, npm, monkeypatch):
+    monkeypatch.setenv("FAKE_NPM_FAIL", "404")
+
+    row = _release(world)
+
+    assert "isn't allowed to publish thing" in row["error"] and "npm whoami" in row["error"]
