@@ -65,6 +65,15 @@
 {%- if d %}<span class="badge tone-{{ d.tone }} due-badge" title="Due {{ due_on }}">{{ d.label }}</span>{% endif -%}
 {%- endmacro %}
 
+{# Its own form, so Enter in the date box snoozes until that day rather than pressing the first preset. #}
+{% macro snooze_day_form(item_id, next) -%}
+<form method="post" action="/decisions/{{ item_id }}/snooze" class="snooze-day">
+  <input type="hidden" name="next" value="{{ next }}"><input type="hidden" name="preset" value="date">
+  <input type="date" name="on" class="input" required min="{{ tomorrow() }}" aria-label="Day to bring it back">
+  <button type="submit" class="btn btn--ghost btn--sm">Until then</button>
+</form>
+{%- endmacro %}
+
 {# Steps done (solid) against steps planned (faint) per day, and a warning once an active goal stalls. #}
 {% macro burnup(trend, w=160, h=36) -%}
 {%- if trend and trend.days | length > 1 -%}

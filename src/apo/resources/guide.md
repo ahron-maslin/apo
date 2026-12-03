@@ -198,7 +198,9 @@ A field marked secret (an API key, a webhook secret) goes into the encrypted loc
 
 ### Snooze
 
-**Snooze** takes an item out of the queue for 2 hours, until tonight, tomorrow 9:00 or next week. **Until it blocks** hides it only while the agent that asked keeps working; it comes back the moment that agent is stuck on you.
+**Snooze** takes an item out of the queue for 2 hours, until tonight, tomorrow 9:00 or next week, or until 9:00 on a day you pick (**Until then**). **Until it blocks** hides it only while the agent that asked keeps working; it comes back the moment that agent is stuck on you.
+
+What's snoozed is listed under **Snoozed** at the bottom of Now, soonest back first, with **Unsnooze** on each. That's also where reminders wait: something for you with a **Remind me on** day (under New work's **More**) stays there until 9:00 that day, then lands in Your move and notifies you like anything else.
 
 ## After you answer
 
@@ -328,7 +330,7 @@ A **Do it** row (an action of yours) has its own **Done**, so something you've a
 
 - **An agent:** a READY task in the repo's `INDEX.md`, so the next session (or `/decisions`) picks it up.
 - **A bug** (`b`, which also opens **More**): what's wrong, and optionally what happened, what you expected, how to reproduce it and how bad it is. It's a task for the project's agents, labelled bug.
-- **Me:** it lands on your Now.
+- **Me:** it lands on your Now. Give it a **Remind me on** day (under **More**) for something to do later: it waits under Snoozed until 9:00 that day.
 
 Any of them can go under one of the project's goals and have a due date. On All projects, New work asks which project first. For an agent's task or a bug, tick **Start an agent on it now** to have one start straight away, with the project's permission level.
 

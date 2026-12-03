@@ -429,6 +429,8 @@ templates.env.globals["page_query"] = lambda request: urlencode(
     [(k, v) for k, v in request.query_params.multi_items() if k != "bulk"])
 # A second dashboard run against a copy of the data (APO_PREVIEW=1) says so on every page.
 templates.env.globals["is_preview"] = config.is_preview
+# The earliest day a snooze or reminder can be set for (a date input's min).
+templates.env.globals["tomorrow"] = lambda: (datetime.now().astimezone().date() + timedelta(days=1)).isoformat()
 NOW_STALE_DAYS = 14
 templates.env.globals["stale_days"] = NOW_STALE_DAYS
 templates.env.tests["stale_for_now"] = lambda stuck: bool(stuck) and stuck["days"] >= NOW_STALE_DAYS
@@ -980,7 +982,7 @@ def _destinations(conn) -> list[dict]:
 @app.post("/projects/items")
 async def all_item_route(project: str = Form(...), title: str = Form(""), detail: str = Form(""),
                          kind: str = Form(""), owner: str = Form("agent"), labels: str = Form(""), due_on: str = Form(""),
-                         run_now: str | None = Form(None)):
+                         remind_on: str = Form(""), run_now: str | None = Form(None)):
     """The project picker's value is "project" or "project:folder". kind is task, bug or
     me; owner is the older form's agent/me."""
     project_part, _, repository = project.partition(":")
@@ -989,7 +991,7 @@ async def all_item_route(project: str = Form(...), title: str = Form(""), detail
     project = int(project_part)
     kind = kind if kind in ("task", "bug", "me") else ("me" if owner == "me" else "task")
     response = await _add_work(project, kind, title, repository, run_now == "1", detail=detail, labels=labels,
-                               due_on=due_on or None)
+                               due_on=due_on or None, remind_on=remind_on)
     if response.headers.get("location", "").startswith(f"/projects/{project}/work"):
         return RedirectResponse(response.headers["location"].replace(f"/projects/{project}/work", "/projects/work", 1),
                                 status_code=303)
@@ -1409,6 +1411,7 @@ async def project_item_route(
     request: Request, project_id: int, kind: str = Form("task"), title: str = Form(""), detail: str = Form(""),
     expected: str = Form(""), steps: str = Form(""), severity: str = Form("normal"), outcome: str = Form(""),
     due_on: str = Form(""), run_now: str | None = Form(None), repository: str = Form(""), labels: str = Form(""),
+    remind_on: str = Form(""),
 ):
     """New work: a task for an agent, a bug, or something for you. An agent's work can
     start in a background session right away, so every session started here is tracked."""
@@ -1419,7 +1422,7 @@ async def project_item_route(
                if isinstance(f, StarletteUploadFile) and f.filename]
     return await _add_work(project_id, kind, title, repository, run_now == "1", detail=detail, expected=expected,
                            steps=steps, severity=severity, outcome_id=_picked(outcome), due_on=due_on,
-                           labels=labels, uploads=uploads)
+                           labels=labels, remind_on=remind_on, uploads=uploads)
 
 
 async def _add_work(project_id: int, kind: str, title: str, repository: str = "", run_now: bool = False,
@@ -2043,13 +2046,21 @@ def api_palette():
 
 
 @app.post("/decisions/{decision_id}/snooze")
-def snooze_decision(decision_id: int, preset: str = Form(...), next: str | None = Form(None)):
+def snooze_decision(decision_id: int, preset: str = Form(...), on: str = Form(""), next: str | None = Form(None)):
     conn = db.get_connection()
     if not db.get_decision_request(conn, decision_id):
         raise HTTPException(status_code=404, detail="Decision not found")
     undoable = False
     if preset == "clear":
         db.snooze_request(conn, decision_id)
+    elif preset == "date":
+        try:
+            until = db.snooze_date_until(on)
+        except ValueError as exc:
+            return _with_param(_safe_next(next, f"/decisions/{decision_id}"), "error", str(exc))
+        db.snapshot_for_undo(conn, decision_id, "snooze")
+        db.snooze_request(conn, decision_id, until=until)
+        undoable = True
     elif preset in db.SNOOZE_PRESETS:
         db.snapshot_for_undo(conn, decision_id, "snooze")
         condition = "until_blocks" if preset == "until_blocks" else None

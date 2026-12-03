@@ -73,10 +73,12 @@
       {% if nw_repositories and nw_repositories | length > 1 %}{{ folder_select(nw_repositories, nw_folder_default, "work-folder") }}{% endif %}
       <label class="field-label" for="work-due">Due (optional)</label>
       <input id="work-due" class="input" type="date" name="due_on">
+      <label class="field-label me-only" for="work-remind">Remind me on (optional)</label>
+      <input id="work-remind" class="input me-only" type="date" name="remind_on" min="{{ tomorrow() }}">
       <label class="field-label" for="work-labels">Labels (optional, comma-separated)</label>
       <input id="work-labels" class="input" name="labels" placeholder="api, billing" autocomplete="off">
       <p class="field-hint not-me">It becomes READY in the repo's <code>INDEX.md</code> for the next session or <code>/decisions</code>{% if nw_autonomy %}. Started now, it runs with {{ {"ask": "your normal permissions", "edits": "Accept file edits", "plan": "Plan only"}[nw_autonomy] }} (set in the project's <a href="/projects/{{ nw_project_id }}/settings#rules">settings</a>){% endif %}.</p>
-      <p class="field-hint me-only">It goes on your Now.</p>
+      <p class="field-hint me-only">It goes on your Now. With a day to remind you, it waits under Snoozed until 9:00 that day.</p>
     </div>
   </details>
   <div class="new-work-submit">

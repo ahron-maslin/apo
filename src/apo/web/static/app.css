@@ -783,6 +783,10 @@ a.now-title:hover { text-decoration: underline; }
                align-items: stretch; min-width: 160px; padding: var(--s-1); background: var(--surface);
                border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-md, 0 4px 16px rgba(0,0,0,.12)); }
 .snooze-menu .btn { justify-content: flex-start; }
+.snooze-presets { display: contents; }
+.snooze-day { display: flex; gap: var(--s-1); align-items: center; }
+.snooze-menu .snooze-day { margin-top: var(--s-1); padding-top: var(--s-1); border-top: 1px solid var(--border); }
+.snooze-day .input { height: 28px; font-size: var(--fs-sm); flex: 1; min-width: 0; }
 .now-snoozed { margin-top: var(--s-6); }
 .now-snoozed > summary { cursor: pointer; color: var(--text-3); font-size: var(--fs-sm); display: inline-flex; align-items: center; gap: var(--s-1); margin-bottom: var(--s-2); }
 .snoozed-item { grid-template-columns: 140px minmax(0, 1fr) auto; }

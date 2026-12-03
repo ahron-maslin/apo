@@ -1,4 +1,4 @@
-{% from "_macros.html" import icon, ref, due_badge, stuck_badge %}
+{% from "_macros.html" import icon, ref, due_badge, stuck_badge, snooze_day_form %}
 {% from "_bulk.html" import bulk_check %}
 
 {% set health_labels = {"problem": "Problem", "your_move": "Your move", "review": "To review", "in_transit": "In transit",
@@ -136,6 +136,7 @@
                 <button type="submit" name="preset" value="tomorrow" class="btn btn--ghost btn--sm">{{ icon("clock") }}Snooze till tomorrow</button>
                 <button type="submit" name="preset" value="week" class="btn btn--ghost btn--sm">{{ icon("clock") }}Snooze a week</button>
               </form>
+              {{ snooze_day_form(i.id, next) }}
             {% endif %}
             <form method="post" action="/items/{{ i.id }}/cancel" class="inline-form">
               <input type="hidden" name="next" value="{{ next }}">
