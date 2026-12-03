@@ -149,12 +149,65 @@ def _watch_href(html):
     return match.group(1) or match.group(2)
 
 
-def test_a_started_task_links_to_the_agents_tab_before_its_session_shows_up(client, project, launches):
+def test_a_started_task_links_to_where_its_agent_will_be_before_its_session_shows_up(client, project, launches):
+    """The session isn't known yet when the page renders, so the link is looked up on the click."""
     p, (_, dash) = project
     task_id = db.create_task(db.get_connection(), project_id=p["id"], title="Station Review", repository_id=dash["id"])
     client.post(f"/decisions/{task_id}/start")
 
-    assert _watch_href(client.get(f"/decisions/{task_id}").text) == f"/projects/{p['id']}/agents"
+    assert _watch_href(client.get(f"/decisions/{task_id}").text) == f"/decisions/{task_id}/watch"
+
+
+@pytest.fixture
+def agents(monkeypatch):
+    from apo import claude_runtime
+    live = []
+    monkeypatch.setattr(claude_runtime, "list_agents", lambda *a, **k: list(live))
+    return live
+
+
+def test_watching_a_started_task_waits_for_its_session_then_goes_to_it(client, project, launches, agents):
+    p, (_, dash) = project
+    conn = db.get_connection()
+    task_id = db.create_task(conn, project_id=p["id"], title="Station Review", repository_id=dash["id"])
+    client.post(f"/decisions/{task_id}/start")
+
+    waiting = client.get(f"/decisions/{task_id}/watch", follow_redirects=False)
+
+    assert waiting.status_code == 200
+    assert re.search(r'<meta http-equiv="refresh" content="\d+">', waiting.text)
+    assert "Station Review" in waiting.text and f'href="/projects/{p["id"]}/agents"' in waiting.text
+
+    db.register_session(conn, "bg-1", dash["local_path"])
+    agents.append({"id": "3f2a9c1b", "kind": "background", "sessionId": "bg-1",
+                   "cwd": dash["local_path"], "status": "busy"})
+
+    there = client.get(f"/decisions/{task_id}/watch", follow_redirects=False)
+
+    assert there.status_code == 303
+    assert there.headers["location"] == f"/sessions/{db.get_session(conn, 'bg-1')['id']}"
+
+
+def test_watching_a_task_whose_session_never_showed_up_goes_to_the_agents_tab(client, project, launches, agents):
+    p, (_, dash) = project
+    conn = db.get_connection()
+    task_id = db.create_task(conn, project_id=p["id"], title="Station Review", repository_id=dash["id"])
+    client.post(f"/decisions/{task_id}/start")
+    conn.execute("UPDATE decision_requests SET dispatched_at = '2026-01-01T00:00:00+00:00' WHERE id = ?", (task_id,))
+    conn.commit()
+
+    resp = client.get(f"/decisions/{task_id}/watch", follow_redirects=False)
+
+    assert resp.status_code == 303 and resp.headers["location"] == f"/projects/{p['id']}/agents"
+
+
+def test_watching_a_task_that_was_never_started_goes_to_the_task(client, project, agents):
+    p, (_, dash) = project
+    task_id = db.create_task(db.get_connection(), project_id=p["id"], title="Station Review", repository_id=dash["id"])
+
+    resp = client.get(f"/decisions/{task_id}/watch", follow_redirects=False)
+
+    assert resp.status_code == 303 and resp.headers["location"] == f"/decisions/{task_id}"
 
 
 def test_a_started_task_links_to_its_sessions_card_once_it_is_running(client, project, launches):
