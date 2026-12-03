@@ -712,6 +712,7 @@ form.add-item .btn { --btn-h: 32px; }
 .detail-title { font-size: var(--fs-2xl); letter-spacing: -.025em; line-height: 1.2; text-wrap: balance; }
 .detail-title-row { display: flex; flex-direction: column; gap: var(--s-3); margin-bottom: var(--s-5); }
 .detail-title-row .badges { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.detail-byline { font-size: var(--fs-sm); }
 .lead { font-size: var(--fs-lg); line-height: 1.55; color: var(--text); text-wrap: pretty; }
 .question-block { margin-top: var(--s-5); padding-left: var(--s-4); border-left: 2px solid var(--border-strong); }
 .question-block .eyebrow { margin-bottom: 2px; }

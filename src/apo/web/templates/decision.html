@@ -37,6 +37,11 @@
           {{ linear_badge(decision) }}
         </div>
         <h1 class="detail-title">{{ decision.title }}</h1>
+        {% set filer = connections.filed_by %}
+        <p class="detail-byline muted">
+          {%- if decision.requested_by == "human" %}Added by you
+          {%- elif filer %}Filed by the session <a href="/sessions/{{ filer.id }}">{{ filer.title or filer.claude_session_id[:8] }}</a>
+          {%- else %}Filed by an agent{% endif %} on <time datetime="{{ decision.created_at }}" title="{{ decision.created_at | ago }}">{{ decision.created_at | stamp }}</time></p>
       </header>
 
       {% set has_question_block = decision.summary and decision.summary != decision.question %}
