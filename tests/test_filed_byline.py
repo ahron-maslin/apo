@@ -24,7 +24,9 @@ def acme(db_path, tmp_path):
 
 
 def _filed_at(item_id, iso_ts):
-    db.get_connection().execute("UPDATE decision_requests SET created_at = ? WHERE id = ?", (iso_ts, item_id))
+    conn = db.get_connection()
+    conn.execute("UPDATE decision_requests SET created_at = ? WHERE id = ?", (iso_ts, item_id))
+    conn.commit()
 
 
 def _byline(html):

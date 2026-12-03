@@ -526,6 +526,14 @@ def _when(iso_ts: str) -> str:
 templates.env.filters["when"] = _when
 
 
+def _stamp(iso_ts: str) -> str:
+    at = datetime.fromisoformat(iso_ts).astimezone()
+    return f"{at:%a %b} {at.day}, {at.year} at {at:%H:%M}"
+
+
+templates.env.filters["stamp"] = _stamp
+
+
 def _due(due_on: str | None, today: date | None = None) -> dict | None:
     """How a due date reads, and how loud: overdue is danger, the next two days a warning."""
     if not due_on:
