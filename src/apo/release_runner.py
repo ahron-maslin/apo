@@ -721,6 +721,8 @@ def _pushed(row: dict) -> bool:
 def retry(conn, release_id: int) -> None:
     """Run a stopped release again from the step that stopped it. Only once it's pushed:
     before that nothing changed, so releasing again is the same and simpler."""
+    if config.is_preview():
+        raise ReleaseError("This is a preview dashboard, working on copies: retry from the real one.")
     row = db.get_release(conn, release_id)
     if row is None or row["status"] not in ("failed", "interrupted"):
         raise ReleaseError("Only a release that stopped can be retried.")
