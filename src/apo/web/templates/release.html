@@ -33,7 +33,7 @@
         {% endif %}
       </div>
       <p class="field-hint">{% if pushed %}The tag is pushed: Retry picks up at the step that stopped.{% else %}Nothing was pushed and {{ folder.local_path | home if folder else "the folder" }} is as it was.{% endif %}
-        Handing it to an agent files a task with the error and the output.</p>
+        {% if not r.task_id %}Handing it to an agent files a task with the error and the output.{% endif %}</p>
     {% endif %}
     {% if r.status == "done" %}
       <p class="delivery">{{ icon("check-circle") }}<span>Released {{ r.version }}: pushed {{ r.tag }}{% if r.commit_sha %} at <code>{{ r.commit_sha[:7] }}</code>{% endif %}.</span></p>
