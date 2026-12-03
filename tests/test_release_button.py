@@ -731,3 +731,67 @@ def test_a_release_names_its_tag_only_when_it_isnt_just_the_version(client, worl
 
     assert "0.1.0 → 0.1.1" in hint
     assert (tag in hint) is shown
+
+
+def test_a_local_tag_that_differs_from_origins_doesnt_stop_a_release(world):
+    """Fetching every tag made git refuse ("would clobber existing tag"), which stopped
+    the release over a tag it never touches."""
+    _commit(world["repo"], "Second", **{"two.txt": "2\n"})
+    _git(world["repo"], "push", "-q", "origin", "main")
+    _git(world["repo"], "tag", "old")
+    _git(world["repo"], "push", "-q", "origin", "old")
+    _git(world["repo"], "tag", "-f", "old", "HEAD~1")
+
+    row = _release(world)
+
+    assert row["status"] == "done", row["error"]
+
+
+def test_a_tag_already_on_origin_stops_the_check(world):
+    _git(world["repo"], "push", "-q", "origin", "HEAD:refs/tags/v0.1.1")
+
+    row = _release(world)
+
+    assert row["status"] == "failed" and _step(row, "check")["status"] == "failed"
+    assert "v0.1.1 is already on origin" in row["error"]
+
+
+def test_a_failed_fetch_says_everything_git_said_and_logs_the_command(world):
+    _git(world["repo"], "remote", "set-url", "origin", str(world["repo"].parent / "nowhere.git"))
+
+    row = _release(world)
+
+    assert row["status"] == "failed"
+    assert "does not appear to be a git repository" in row["error"]
+    assert "Could not read from remote repository" in row["error"]
+    assert "$ git fetch origin main" in row["log"] and "(exit 128)" in row["log"]
+
+
+def test_a_command_that_fails_silently_says_so_with_its_exit_code():
+    out = subprocess.CompletedProcess(["git", "-C", "/x", "fetch", "origin", "main"], 1, "", "")
+
+    assert release_runner._reason(out) == "git fetch origin main exited with 1 and printed nothing"
+
+
+def test_a_failed_push_shows_git_s_reason_and_its_command(world):
+    _git(world["origin"], "config", "receive.denyCurrentBranch", "refuse")
+    hook = world["origin"] / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho 'rejected by the demo hook' >&2\nexit 1\n")
+    hook.chmod(0o755)
+
+    row = _release(world)
+
+    assert row["status"] == "failed" and _step(row, "push")["status"] == "failed"
+    assert "rejected by the demo hook" in row["error"]
+    assert "$ git push --atomic origin" in row["log"]
+
+
+def test_a_failed_release_shows_its_error_with_line_breaks(client, world):
+    _git(world["repo"], "remote", "set-url", "origin", str(world["repo"].parent / "nowhere.git"))
+    row = _release(world)
+
+    html = client.get(f"/releases/{row['id']}").text
+
+    assert re.search(r'<p class="delivery tone-danger release-error">', html)
+    css = (Path(release_runner.__file__).parent / "web" / "static" / "app.css").read_text()
+    assert re.search(r"\.release-error\s*\{[^}]*white-space:\s*pre-line", css)
