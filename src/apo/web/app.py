@@ -1097,6 +1097,7 @@ def project_settings_page(request: Request, project_id: int, choose_linear: int 
         "rules": db.list_standing_rules(conn, project_id),
         "rule_suggestion": db.rule_suggestion(conn, project_id),
         "missing_folder_ids": {f["id"] for f in db.missing_folders(conn) if f["project_id"] == project_id},
+        "folder_releases": release_runner.folder_releases(conn, project_id, db.project_repositories(conn, project_id)),
     })
 
 
@@ -1110,7 +1111,8 @@ def project_page(request: Request, project_id: int, merged: str = "", into: str 
     return templates.TemplateResponse(request, "project_overview.html", {
         **ctx,
         "ready_to_merge": _ready_to_merge(conn, project_id, ctx["repositories"]),
-        "releasing": _releasing(conn, project_id, ctx["repositories"]),
+        "releasing": [r for r in release_runner.folder_releases(conn, project_id, ctx["repositories"])
+                      if r["has_recipe"]],
         "merged": merged, "merged_into": into, "merge_error": merge_error,
         "items": [(lane, item) for lane in ("problems", "your_move", "asks", "in_transit", "review") for item in queue[lane]],
         "outcomes": db.list_outcomes(conn, project_id=project_id),
@@ -1172,30 +1174,6 @@ def _ready_to_merge(conn, project_id: int, folders: list[dict]) -> list[dict]:
             branch["item"] = items.get(branch["branch"]) or agent.get("item")
             branch["session"], branch["subagent"] = agent.get("session"), agent.get("subagent")
         found.append({**listing, "folder": folder})
-    return found
-
-
-def _releasing(conn, project_id: int, folders: list[dict]) -> list[dict]:
-    """Each of the project's repositories that has a release recipe: its version now and
-    its latest release."""
-    seen: set[str] = set()
-    latest = db.list_releases(conn, project_id, limit=20)
-    found = []
-    for folder in folders:
-        root = db.git_root(folder["local_path"])
-        if root is None or os.path.realpath(root) in seen:
-            continue
-        seen.add(os.path.realpath(root))
-        entry = {"folder": folder, "current": None, "error": None,
-                 "last": next((r for r in latest if r["repository_id"] == folder["id"]), None)}
-        try:
-            recipe = release.load_recipe(folder["local_path"])
-            if recipe is None:
-                continue
-            entry["current"] = release.current_version(recipe, folder["local_path"])
-        except release.RecipeError as exc:
-            entry["error"] = str(exc)
-        found.append(entry)
     return found
 
 
@@ -1263,6 +1241,18 @@ def start_release(project_id: int, folder: int = Form(...), part: str = Form("pa
         return RedirectResponse(f"/projects/{project_id}/release?{query}", status_code=303)
     release_runner.start(release_id)
     return RedirectResponse(f"/releases/{release_id}", status_code=303)
+
+
+@app.post("/projects/{project_id}/release/setup")
+def set_up_releases(project_id: int, folder: int = Form(...)):
+    """File the task that sets a folder's releases up, or open the one already filed."""
+    conn = db.get_connection()
+    _project_row(conn, project_id)
+    try:
+        task_id = release_runner.setup_task(conn, project_id, folder)
+    except release_runner.ReleaseError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    return RedirectResponse(f"/decisions/{task_id}", status_code=303)
 
 
 @app.post("/releases/{release_id}/retry")

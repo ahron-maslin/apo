@@ -169,7 +169,8 @@ def release_page(conn, project_id: int, repository_id: int, part: str = "patch")
     folder = _folder(conn, project_id, repository_id)
     path = folder["local_path"]
     page = {"folder": folder, "recipe": None, "error": None, "plan": None, "parts": {}, "problems": [],
-            "shipping": None, "ready": [], "notes": "", "running": db.running_release(conn, folder["id"])}
+            "shipping": None, "ready": [], "notes": "", "running": db.running_release(conn, folder["id"]),
+            "setup": _open_setup_task(conn, project_id, folder["id"])}
     try:
         recipe = release.load_recipe(path)
         if recipe is None:
@@ -763,3 +764,143 @@ def hand_off(conn, release_id: int) -> int:
                              detail="\n".join(lines), repository_id=row["repository_id"])
     db.update_release(conn, release_id, task_id=task_id)
     return task_id
+
+
+def detect(path: str) -> dict:
+    """What a folder looks like it ships, from its files: the names a setup agent starts
+    from. Reads only."""
+    root = Path(path)
+    found = {"pypi": None, "npm": None, "cloudflare": None, "workflows": []}
+    try:
+        found["pypi"] = (release.tomllib.loads((root / "pyproject.toml").read_text()).get("project") or {}).get("name")
+    except (OSError, ValueError):
+        pass
+    try:
+        found["npm"] = json.loads((root / "package.json").read_text()).get("name")
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        found["cloudflare"] = release.tomllib.loads((root / "wrangler.toml").read_text()).get("name")
+    except (OSError, ValueError):
+        for name in ("wrangler.json", "wrangler.jsonc"):
+            try:
+                found["cloudflare"] = json.loads((root / name).read_text()).get("name")
+                break
+            except (OSError, ValueError, AttributeError):
+                continue
+    workflows = root / ".github" / "workflows"
+    found["workflows"] = sorted(p.name for p in workflows.glob("*.y*ml")) if workflows.is_dir() else []
+    return found
+
+
+def _recipe_example() -> str:
+    from importlib.resources import files
+    guide = (files("apo") / "resources" / "guide.md").read_text(encoding="utf-8")
+    section = guide[guide.index("## Releases"):]
+    section = section[:section.index("\n## ", 1)]
+    return "\n".join(line for line in section.splitlines() if line.startswith("    ") or not line.strip()).strip("\n")
+
+
+def _setup_brief(folder: dict, found: dict) -> str:
+    here = []
+    if found["pypi"]:
+        here.append(f"- pyproject.toml: a Python package named {found['pypi']}")
+    if found["npm"]:
+        here.append(f"- package.json: an npm package named {found['npm']}")
+    if found["cloudflare"]:
+        here.append(f"- wrangler config: a Cloudflare project named {found['cloudflare']}")
+    if found["workflows"]:
+        here.append(f"- GitHub workflows: {', '.join(found['workflows'])}")
+    if not here:
+        here.append("- No pyproject.toml, package.json or wrangler config, and no GitHub workflows: work out how it "
+                    "ships from the README and the code.")
+    return "\n".join([
+        f"Set up releases for this folder ({folder['local_path']}), so the Release button on the project's page in "
+        f"apo can ship it: bump, test, tag, push, and land everywhere it ships, with nothing left for the human but "
+        f"the steps you file.",
+        "",
+        "What's here:",
+        *here,
+        "",
+        "Steps:",
+        "1. Work out where this project ships: PyPI, npm, a deployed site (Cloudflare or another host), a local "
+        "install on this machine, or several. If that's genuinely unclear, file a decision (create_decision_request) "
+        "and carry on with what is clear.",
+        f"2. Write {release.RECIPE_PATH} (the format is below). List every file that holds the version, the one it's "
+        "read from first. Give a test command that passes on a clean checkout; {repo} in it is this folder, for a "
+        "virtualenv that lives here. Name the workflow the tag starts under [ci]. Add a target for each place it ships.",
+        "3. Write the GitHub Actions workflow a pushed tag starts (on: push: tags matching the recipe's tag, v* by "
+        "default). It runs the tests, then publishes, with no long-lived tokens where the registry allows it:",
+        "   - PyPI: trusted publishing. `permissions: id-token: write` on the publishing job, and "
+        "pypa/gh-action-pypi-publish.",
+        "   - npm: trusted publishing. `permissions: id-token: write`, npm 11.5.1 or later, and no NODE_AUTH_TOKEN or "
+        "token in .npmrc (either makes npm skip it). npm only lets you add a trusted publisher to a package that "
+        "already exists: if this one isn't on npm yet (https://registry.npmjs.org/<name> answers 404), set "
+        'publish = "local" on its target, so its first release runs npm publish here and the release page asks the '
+        "human to confirm with their security key. Note in the recipe that it can move to the workflow once trusted "
+        "publishing is set up.",
+        "   - Cloudflare: wrangler deploy (or wrangler pages deploy), with CLOUDFLARE_API_TOKEN and "
+        "CLOUDFLARE_ACCOUNT_ID from the repository's secrets.",
+        "4. For each thing only the human can do, file an action request (create_action_request) with the link, the "
+        "exact values to enter, and a verify check where one fits:",
+        "   - PyPI trusted publisher: https://pypi.org/manage/project/<name>/settings/publishing/, or for a project "
+        "not on PyPI yet a pending publisher at https://pypi.org/manage/account/publishing/. Owner, repository, "
+        "workflow file name.",
+        "   - npm trusted publisher, once the package exists: https://www.npmjs.com/package/<name>/access, Trusted "
+        "Publisher, GitHub Actions. Owner, repository, workflow file name.",
+        "   - Cloudflare: an API token from https://dash.cloudflare.com/profile/api-tokens, saved as the repository "
+        "secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID at "
+        "https://github.com/<owner>/<repo>/settings/secrets/actions.",
+        "5. Run `apo release check` here until it shows the release you mean, then commit the recipe and the workflow.",
+        "",
+        "Done when `apo release check` passes here, the workflow is committed, and every step only the human can do "
+        "is filed as an action request.",
+        "",
+        "The recipe format:",
+        "",
+        _recipe_example(),
+    ])
+
+
+def _open_setup_task(conn, project_id: int, repository_id: int) -> dict | None:
+    row = conn.execute(
+        "SELECT id, title FROM decision_requests WHERE project_id = ? AND repository_id = ? AND kind = 'task' "
+        "AND status IN ('open', 'in_progress') AND title LIKE 'Set up releases for %' ORDER BY id DESC LIMIT 1",
+        (project_id, repository_id)).fetchone()
+    return dict(row) if row else None
+
+
+def setup_task(conn, project_id: int, repository_id: int) -> int:
+    """A task for an agent to write a folder's recipe and release workflow and file what
+    only the human can do. One open at a time per folder."""
+    folder = _folder(conn, project_id, repository_id)
+    existing = _open_setup_task(conn, project_id, folder["id"])
+    if existing:
+        return existing["id"]
+    return db.create_task(conn, project_id=project_id, title=f"Set up releases for {folder.get('label') or folder['name']}",
+                          detail=_setup_brief(folder, detect(folder["local_path"])), repository_id=folder["id"])
+
+
+def folder_releases(conn, project_id: int, folders: list[dict]) -> list[dict]:
+    """Each git repository among the project's folders, once: its version now if it has
+    a recipe, its latest release, and any open task setting releases up."""
+    seen: set[str] = set()
+    latest = db.list_releases(conn, project_id, limit=20)
+    found = []
+    for folder in folders:
+        root = db.git_root(folder["local_path"])
+        if root is None or os.path.realpath(root) in seen:
+            continue
+        seen.add(os.path.realpath(root))
+        entry = {"folder": folder, "has_recipe": False, "current": None, "error": None,
+                 "last": next((r for r in latest if r["repository_id"] == folder["id"]), None),
+                 "setup": _open_setup_task(conn, project_id, folder["id"])}
+        try:
+            recipe = release.load_recipe(folder["local_path"])
+            if recipe is not None:
+                entry["has_recipe"] = True
+                entry["current"] = release.current_version(recipe, folder["local_path"])
+        except release.RecipeError as exc:
+            entry["has_recipe"], entry["error"] = True, str(exc)
+        found.append(entry)
+    return found

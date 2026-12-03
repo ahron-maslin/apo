@@ -17,6 +17,15 @@
     {% elif not recipe %}
       <p class="delivery">{{ icon("info") }}<span>This folder has no <code>.apo/release.toml</code> saying how it releases.
         The <a href="/guide#releases">guide</a> shows what goes in one.</span></p>
+      {% if setup %}
+        <p class="delivery">{{ icon("zap") }}<span>Being set up: <a href="/decisions/{{ setup.id }}">{{ ref(setup.id) }}{{ setup.title }}</a></span></p>
+      {% else %}
+        <form method="post" action="/projects/{{ p.id }}/release/setup" class="release-actions">
+          <input type="hidden" name="folder" value="{{ folder.id }}">
+          <button type="submit" class="btn btn--primary btn--sm">{{ icon("zap") }}Set up releases</button>
+        </form>
+        <p class="field-hint">Files a task for an agent: work out where this ships, write the recipe and the release workflow, and file what only you can do (registry and secret settings) as actions.</p>
+      {% endif %}
     {% else %}
       {% if running %}
         <p class="delivery">{{ icon("info") }}<span>{{ release_line(running) }}. A folder releases one at a time.</span></p>

@@ -505,6 +505,17 @@ A project says how it releases in `.apo/release.toml`, a file in its repo: where
 - **Where it's pushed:** `branch` (default `main`) and `remote` (default `origin`).
 - **Publishing to npm from here:** by default an npm target is published by the workflow the tag starts. `publish = "local"` makes the release run `npm publish` itself instead, from a checkout of the tag, after the push. A new package needs this for its first release, since npm only lets you set up trusted publishing for a package that already exists. `access = "public"` publishes a scoped package publicly.
 
+### Setting releases up
+
+A folder without a recipe can have one written for it. **Set up releases**, on the folder's release page or under **Releases** in the project's settings, files a task for an agent with what the folder looks like it ships (a `pyproject.toml`, a `package.json`, a wrangler config, its GitHub workflows) and what to do:
+
+- Work out where it ships, and write `.apo/release.toml`.
+- Write the GitHub Actions workflow the tag starts, using trusted publishing for PyPI and npm (no long-lived tokens). A package not on npm yet gets `publish = "local"`, since npm only lets you set up trusted publishing for a package that exists.
+- File what only you can do as actions, each with its link and the values to enter: the PyPI or npm trusted publisher, Cloudflare's API token as a repository secret.
+- Check it with `apo release check`, and commit it.
+
+One setup task is open per folder at a time; the button links to it while it is.
+
 ### The Release button
 
 A project with a recipe has a **Release** section on its Overview: the version now, the latest release, and **Release…**. The release page shows what would happen before anything does:

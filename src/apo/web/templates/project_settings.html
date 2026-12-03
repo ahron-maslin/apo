@@ -135,6 +135,39 @@
     </div>
   </section>
 
+  {% if folder_releases %}
+  {% from "_release_macros.html" import release_line %}
+  <section class="settings-row" id="releases" aria-labelledby="releases-heading">
+    <div class="settings-label">
+      <h3 id="releases-heading">Releases</h3>
+      <p class="hint">How each folder ships, from its <code>.apo/release.toml</code>.</p>
+    </div>
+    <div class="settings-body">
+      <ul class="surface folder-list">
+        {% for r in folder_releases %}
+          <li>
+            <div><span class="folder-name">{{ r.folder.label or r.folder.name }}</span> <code>{{ r.folder.local_path | home }}</code></div>
+            {% if r.error %}
+              <p class="field-hint">{{ icon("alert") }}{{ r.error }}</p>
+            {% elif r.has_recipe %}
+              <p class="field-hint">Version {{ r.current }}{% if r.last %} · {{ release_line(r.last) }}{% endif %}
+                · <a href="/projects/{{ p.id }}/release?folder={{ r.folder.id }}">Release…</a></p>
+            {% elif r.setup %}
+              <p class="field-hint">Being set up: <a href="/decisions/{{ r.setup.id }}">#{{ r.setup.id }} {{ r.setup.title }}</a></p>
+            {% else %}
+              <form method="post" action="/projects/{{ p.id }}/release/setup" class="settings-inline">
+                <input type="hidden" name="folder" value="{{ r.folder.id }}">
+                <button type="submit" class="btn btn--secondary btn--sm">Set up releases</button>
+                <span class="field-hint">An agent writes the recipe and the workflow, and files what only you can do.</span>
+              </form>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </section>
+  {% endif %}
+
   <section class="settings-row" id="linear-goals" aria-labelledby="linear-heading">
     <div class="settings-label">
       <h3 id="linear-heading">Goals from Linear</h3>
