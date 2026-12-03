@@ -674,3 +674,49 @@ def test_a_preview_never_retries_a_release(world, ci, monkeypatch):
     with pytest.raises(release_runner.ReleaseError, match="preview"):
         release_runner.retry(db.get_connection(), row["id"])
     assert db.get_release(db.get_connection(), row["id"])["status"] == "failed"
+
+
+def test_branches_to_merge_start_unticked_and_carry_their_line_for_the_notes(client, world):
+    _branch(world["repo"], "feature", **{"feature.txt": "f\n"})
+    conn = db.get_connection()
+    task = db.create_task(conn, project_id=world["project"], title="The feature", detail="d", repository_id=world["folder"])
+    db.complete_task(conn, task, note="Done", branch="feature")
+
+    html = client.get(f"/projects/{world['project']}/release?folder={world['folder']}").text
+
+    box = re.search(r'<input type="checkbox" name="branches" value="feature"[^>]*>', html).group(0)
+    assert "checked" not in box
+    assert f'data-note="- The feature (#{task})"' in box
+    notes = re.search(r'<textarea[^>]*id="release-notes"[^>]*>(.*?)</textarea>', html, re.S).group(1)
+    assert f"(#{task})" not in notes
+
+
+def test_a_recipe_waiting_on_a_branch_is_merged_not_set_up_again(client, unreleased):
+    _branch(unreleased["repo"], "set-up-releases", **{".apo/release.toml": RECIPE})
+    project, folder = unreleased["project"], unreleased["folder"]
+    page = f"/projects/{project}/release?folder={folder}"
+
+    html = client.get(page).text
+    assert "/release/setup" not in html
+    form = re.search(rf'<form method="post" action="/projects/{project}/branches/merge".*?</form>', html, re.S).group(0)
+    assert 'value="set-up-releases"' in form and f'value="{folder}"' in form
+    settings = client.get(f"/projects/{project}/settings").text
+    section = re.search(r'<section[^>]*id="releases".*?</section>', settings, re.S).group(0)
+    assert "/release/setup" not in section and "set-up-releases" in section
+
+    response = client.post(f"/projects/{project}/branches/merge",
+                           data={"repository": folder, "branch": "set-up-releases", "next": page}, follow_redirects=False)
+    assert response.status_code == 303
+    assert re.search(r'<button type="submit"[^>]*>Release 0.1.1</button>', client.get(page).text)
+
+
+def test_a_merge_that_fails_from_the_release_page_says_why(client, unreleased):
+    _branch(unreleased["repo"], "set-up-releases", **{".apo/release.toml": RECIPE})
+    (unreleased["repo"] / "dirty.txt").write_text("uncommitted\n")
+    _git(unreleased["repo"], "add", "dirty.txt")
+    page = f"/projects/{unreleased['project']}/release?folder={unreleased['folder']}"
+
+    response = client.post(f"/projects/{unreleased['project']}/branches/merge",
+                           data={"repository": unreleased["folder"], "branch": "set-up-releases", "next": page})
+
+    assert response.status_code == 200 and 'class="delivery tone-danger"' in response.text
