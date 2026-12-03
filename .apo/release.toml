@@ -1,0 +1,25 @@
+# How apo releases. `apo release check` shows what the next release would do.
+test = "PYTHONPATH=src {repo}/.venv/bin/python -m pytest -q"
+
+[version]
+# The version is read from the first file; every file gets the new one.
+files = [
+  { path = "src/apo/__init__.py", pattern = '__version__ = "{version}"' },
+  { path = "tests/test_entry_points.py", pattern = 'apo.__version__ == "{version}"' },
+  { path = "tests/test_wheel.py", pattern = '"Version: {version}"' },
+]
+
+[ci]
+# Pushing the tag runs this workflow, which tests, builds and publishes to PyPI.
+workflow = "release.yml"
+
+[[targets]]
+kind = "pypi"
+package = "getapo"
+
+[[targets]]
+# The copy the MCP server, hooks and dashboard run from.
+kind = "local-install"
+package = "getapo"
+venv = "~/.local/share/apo-venv"
+restart_dashboard = true

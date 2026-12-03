@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import apo
-from apo import db
+from apo import db, release
 
 # When this hook process started, which is within milliseconds of the event that
 # spawned it. Async hooks can finish out of order, so mid-turn writes are guarded
@@ -332,6 +332,29 @@ def _cmd_block(args: argparse.Namespace) -> None:
         sys.exit(1)
     waits = db.open_blockers(conn, args.task_id)
     print(f"#{args.task_id} " + ("waits on " + ", ".join(f"#{b}" for b in waits) if waits else "is not waiting on anything"))
+
+
+def _repo_root(folder: Path) -> Path:
+    try:
+        out = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=folder, capture_output=True, text=True,
+                             timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return folder
+    return Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else folder
+
+
+def _cmd_release_check(args: argparse.Namespace) -> None:
+    root = Path(args.path).expanduser() if args.path else _repo_root(Path.cwd())
+    try:
+        recipe = release.load_recipe(root)
+        if recipe is None:
+            print(f"No {release.RECIPE_PATH} in {root}.", file=sys.stderr)
+            sys.exit(1)
+        plan = release.plan(recipe, root, args.part)
+    except release.RecipeError as exc:
+        print(f"{release.RECIPE_PATH}: {exc}", file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps(plan, indent=2) if args.json else release.describe(plan))
 
 
 def _cmd_claim(args: argparse.Namespace) -> None:
@@ -1177,6 +1200,15 @@ def main(argv: list[str] | None = None) -> None:
     merge.add_argument("--from", dest="from_project", required=True)
     merge.add_argument("--into", dest="into_project", required=True)
     merge.set_defaults(func=_cmd_project_merge)
+
+    release_p = sub.add_parser("release", help="A project's releases, as its .apo/release.toml describes them")
+    release_sub = release_p.add_subparsers(dest="release_command", required=True)
+    release_check = release_sub.add_parser(
+        "check", help="Read the recipe and show what the next release would do; changes nothing")
+    release_check.add_argument("--part", choices=release.PARTS, default="patch", help="Which part to bump (default patch)")
+    release_check.add_argument("--path", default=None, help="The repo (default: the one you're in)")
+    release_check.add_argument("--json", action="store_true", help="Emit JSON instead of human-readable text")
+    release_check.set_defaults(func=_cmd_release_check)
 
     settings_p = sub.add_parser(
         "settings", help="List connectors and whether sync is enabled, or toggle one",

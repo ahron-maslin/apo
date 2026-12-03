@@ -471,6 +471,39 @@ Press `?` on any page for this list.
 | All projects, Work, Agents and Search lists | `j`/`k` move · `↵` or `o` open · `p` pin (Projects) · `e` done (a Do it row on Work) · `x` tick for the bulk bar (Work) |
 | Projects pages | `1`–`5` tabs · `[` / `]` step through All projects and each project · `a` add work (Work) · and for one project: `p` pin · `o` open in Now (Overview) · `b` new work is a bug (Work) |
 
+## Releases
+
+A project says how it releases in `.apo/release.toml`, a file in its repo: where its version lives, what tests it, the tag, and where a release lands. Run `apo release check` in the repo to read it and see what the next release would do. It changes nothing. `--part minor` or `--part major` shows a bigger bump, and `--json` prints the plan as JSON.
+
+    test = "npm test"                 # run before tagging; {repo} is the project's folder
+    tag = "v{version}"                # the default
+
+    [version]                         # read from the first file; every file gets the new one
+    files = [{ path = "package.json", pattern = '"version": "{version}"' }]
+
+    [ci]
+    workflow = "release.yml"          # what pushing the tag runs
+
+    [[targets]]
+    kind = "npm"                      # or pypi; both take package
+    package = "@acme/thing"
+
+    [[targets]]
+    kind = "site"                     # a deployed site, such as Cloudflare Pages
+    name = "Cloudflare Pages"
+    url = "https://thing.pages.dev/version.txt"
+    contains = "{version}"            # optional
+
+    [[targets]]
+    kind = "local-install"            # a virtualenv on this machine that runs the project
+    package = "thing"
+    venv = "~/.local/share/thing-venv"
+
+- **Version files:** every listed file has to show the same version, or the check says which disagree. A bump rewrites only the text the pattern matches.
+- **Published targets:** each comes with its own check that the new version landed. For PyPI and npm, the registry has that version. For a site, the address answers, and contains `contains` if you gave it.
+- **A local install:** installs the release's tag from the repo into its virtualenv, along with any dependencies the release added. `restart_dashboard = true` restarts apo's dashboard afterwards; apo's own recipe uses it.
+- **Where it's pushed:** `branch` (default `main`) and `remote` (default `origin`).
+
 ## For agents
 
 Every session that has the `apo` MCP server gets apo's instructions in its system prompt: when to file a decision or an action, how goals and tasks work, that its own checklist is mirrored automatically, and to work from the project's folder. The tools:

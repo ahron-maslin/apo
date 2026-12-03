@@ -238,3 +238,13 @@ def test_release_check_with_a_broken_recipe_says_why(repo, db_path):
 
     assert result.returncode == 1
     assert "tests/test_version.py" in result.stderr
+
+
+def test_the_guides_example_recipe_parses():
+    guide = (ROOT / "src" / "apo" / "resources" / "guide.md").read_text()
+    section = guide[guide.index("## Releases"):guide.index("## For agents")]
+    example = "\n".join(line[4:] for line in section.splitlines() if line.startswith("    ") or not line.strip())
+
+    recipe = release.parse_recipe(example.strip() + "\n")
+
+    assert [t.kind for t in recipe.targets] == ["npm", "site", "local-install"]
