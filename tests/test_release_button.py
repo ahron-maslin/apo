@@ -664,3 +664,13 @@ def test_project_settings_link_a_folder_with_a_recipe_to_its_release_page(client
 
     section = re.search(r'<section[^>]*id="releases".*?</section>', html, re.S).group(0)
     assert "0.1.0" in section and f'href="/projects/{world["project"]}/release?folder={world["folder"]}"' in section
+
+
+def test_a_preview_never_retries_a_release(world, ci, monkeypatch):
+    ci.conclusion = "failure"
+    row = _release(world)
+    monkeypatch.setenv("APO_PREVIEW", "1")
+
+    with pytest.raises(release_runner.ReleaseError, match="preview"):
+        release_runner.retry(db.get_connection(), row["id"])
+    assert db.get_release(db.get_connection(), row["id"])["status"] == "failed"
