@@ -882,6 +882,7 @@ a.now-title:hover { text-decoration: underline; }
 .step-resolved .step-title, .step-cancelled .step-title { color: var(--text-3); }
 .step-cancelled .step-title { text-decoration: line-through; }
 .step.is-blocked { opacity: .75; }
+.step-empty { display: block; }
 .step-main { display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
 .step-head { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
 .step-title { font-weight: 500; color: var(--text); text-decoration: none; }

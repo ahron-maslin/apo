@@ -100,7 +100,7 @@
   <ol class="checklist-steps surface">
     {% for s in open_steps %}{{ step_item(s) }}
     {% else %}
-      <li class="step muted">{{ "Every step is closed." if closed_steps else "No steps yet — add the first below." }}</li>
+      <li class="step step-empty muted">{{ "Every step is closed." if closed_steps else "No steps yet — add the first below." }}</li>
     {% endfor %}
   </ol>
 

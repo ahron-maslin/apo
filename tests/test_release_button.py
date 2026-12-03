@@ -720,3 +720,14 @@ def test_a_merge_that_fails_from_the_release_page_says_why(client, unreleased):
                            data={"repository": unreleased["folder"], "branch": "set-up-releases", "next": page})
 
     assert response.status_code == 200 and 'class="delivery tone-danger"' in response.text
+
+
+@pytest.mark.parametrize("tag, shown", [("v0.1.1", False), ("release-0.1.1", True)])
+def test_a_release_names_its_tag_only_when_it_isnt_just_the_version(client, world, tag, shown):
+    conn = db.get_connection()
+    release_id = db.create_release(conn, world["project"], world["folder"], "patch", "0.1.0", "0.1.1", tag, [])
+
+    hint = re.search(r'<span class="hint">(.*?)</span>', client.get(f"/releases/{release_id}").text, re.S).group(1)
+
+    assert "0.1.0 → 0.1.1" in hint
+    assert (tag in hint) is shown

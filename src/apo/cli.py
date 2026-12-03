@@ -1254,7 +1254,7 @@ def main(argv: list[str] | None = None) -> None:
                             help="partial keeps it flagged as partly done")
     complete_p.add_argument("--done", default=None, help="What got done")
     complete_p.add_argument("--not-done", dest="not_done", default=None, help="What is still not done")
-    complete_p.add_argument("--left-for-human", dest="left_for_human", default=None, help="What only the user can do")
+    complete_p.add_argument("--left-for-human", dest="left_for_human", default=None, help="What only the user can do; not the merge of --branch, which reaches them already")
     complete_p.add_argument("--branch", default=None, help="Where the work is")
     complete_p.set_defaults(func=_cmd_complete)
 
