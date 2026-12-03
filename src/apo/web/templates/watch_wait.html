@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, ref %}
+{% block title %}Starting #{{ decision.id }} — apo{% endblock %}
+{% block head %}<meta http-equiv="refresh" content="{{ refresh }}">{% endblock %}
+
+{% block content %}
+<main id="main-content" class="page page--narrow">
+  <header class="page-header">
+    <div>
+      <p class="breadcrumb"><a href="/decisions/{{ decision.id }}">{{ icon("arrow-left") }}{{ ref(decision.id) }}{{ decision.title }}</a></p>
+      <h1>Starting the agent</h1>
+      <p class="page-desc">It started {{ decision.dispatched_at | ago }}, and Claude Code hasn't listed its session yet. This page checks every few seconds and opens the session as soon as it shows up.</p>
+      <p class="page-desc"><a href="{{ agents_href }}">Open the Agents tab</a> instead.</p>
+    </div>
+  </header>
+</main>
+{% endblock %}

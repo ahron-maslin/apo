@@ -13,6 +13,7 @@
   } catch (e) {}
 </script>
 <link rel="stylesheet" href="{{ asset('app.css') }}">
+{% block head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
   {% include "_icons.html" %}

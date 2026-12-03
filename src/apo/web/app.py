@@ -2647,13 +2647,48 @@ def decision_detail(request: Request, decision_id: int, unverified: str | None =
     )
 
 
+WATCH_WAIT_SECONDS = 120
+WATCH_REFRESH_SECONDS = 3
+
+
 def _watch_href(conn, decision: dict) -> str | None:
-    """Where the background session started on this item is working: its card on the
-    project's Agents tab, or its own page once it has ended."""
+    """Where the background session started on this item is working: its page once
+    Claude Code has reported it, otherwise a link that looks it up when clicked."""
     if not decision.get("dispatched_at"):
         return None
     session = db.dispatched_session(conn, decision)
-    return f"/sessions/{session['id']}" if session else f"/projects/{decision['project_id']}/agents"
+    return f"/sessions/{session['id']}" if session else f"/decisions/{decision['id']}/watch"
+
+
+@app.get("/decisions/{decision_id}/watch")
+async def watch_agent(request: Request, decision_id: int):
+    """The session a background start on this item became, looked up on the click (asking
+    Claude Code for its live sessions, since the dashboard only does that while a fleet page
+    is open). Until it shows up, a page that checks again every few seconds; if it never
+    does, the project's Agents tab."""
+    conn = db.get_connection()
+    decision = db.get_decision_request(conn, decision_id)
+    if decision is None:
+        raise HTTPException(status_code=404, detail="Decision not found")
+    if not decision.get("dispatched_at"):
+        return RedirectResponse(f"/decisions/{decision_id}", status_code=303)
+    session = db.dispatched_session(conn, decision)
+    if session is None and decision.get("dispatch_agent_id"):
+        _mark_viewed()
+        try:
+            await asyncio.to_thread(reconcile_once)
+        except Exception:  # noqa: BLE001
+            pass
+        session = db.dispatched_session(conn, decision)
+    if session:
+        return RedirectResponse(f"/sessions/{session['id']}", status_code=303)
+    agents = f"/projects/{decision['project_id']}/agents"
+    waited = (datetime.now(timezone.utc) - datetime.fromisoformat(decision["dispatched_at"])).total_seconds()
+    if waited > WATCH_WAIT_SECONDS:
+        return RedirectResponse(agents, status_code=303)
+    return templates.TemplateResponse(request, "watch_wait.html", {
+        "decision": decision, "agents_href": agents, "refresh": WATCH_REFRESH_SECONDS,
+    })
 
 
 def _rule_draft(decision: dict) -> str | None:
