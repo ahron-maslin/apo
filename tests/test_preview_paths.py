@@ -60,3 +60,13 @@ def test_a_preview_copies_resume_commands_for_the_real_folders(db_path, monkeypa
     html = TestClient(app.app).get("/").text
 
     assert str(stand_in) not in html and f'data-copy="cd {real} &amp;&amp; ' in html
+
+
+def test_the_preview_script_runs_its_own_checkouts_code():
+    """From a worktree without its own .venv the script borrows the main checkout's,
+    whose editable install would import the main checkout's src: the branch must win."""
+    from pathlib import Path
+    script = (Path(__file__).parent.parent / "scripts" / "preview.sh").read_text()
+    serve = next(line for line in script.splitlines() if "uvicorn" in line)
+    assert 'PYTHONPATH="$here/src' in script
+    assert script.index('PYTHONPATH="$here/src') < script.index(serve)
