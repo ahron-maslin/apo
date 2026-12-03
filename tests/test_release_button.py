@@ -465,3 +465,130 @@ def test_a_release_stopped_before_the_push_offers_releasing_again(client, world)
     assert "/retry" not in html and "Release again" in html
     response = client.post(f"/releases/{row['id']}/hand-off", follow_redirects=False)
     assert response.status_code == 303 and response.headers["location"].startswith("/decisions/")
+
+
+NPM_RECIPE = '''
+test = "echo running the tests; test -f ok.txt"
+
+[version]
+files = [
+  { path = "thing/__init__.py", pattern = '__version__ = "{version}"' },
+  { path = "package.json", pattern = '"version": "{version}"' },
+]
+
+[[targets]]
+kind = "npm"
+package = "thing"
+publish = "local"
+access = "public"
+'''
+
+FAKE_NPM = '''#!/bin/sh
+echo "$@" >> "$FAKE_NPM_LOG"
+case "$1" in
+  ci|install) echo "added 1 package"; exit 0 ;;
+  publish)
+    echo "npm notice Publishing to https://registry.npmjs.org/ with tag latest"
+    if [ -n "$FAKE_NPM_FAIL" ]; then
+      echo "npm ERR! code E403" >&2
+      echo "npm ERR! 403 Forbidden - You cannot publish over the previously published versions" >&2
+      exit 1
+    fi
+    echo "Authenticate your account at:"
+    echo "https://www.npmjs.com/auth/cli/abc-123"
+    i=0
+    while [ ! -f "$FAKE_NPM_APPROVED" ]; do
+      i=$((i + 1)); [ $i -gt 600 ] && exit 1
+      sleep 0.05
+    done
+    echo "+ thing@$(sed -n 's/.*"version": "\\(.*\\)".*/\\1/p' package.json)"
+    exit 0 ;;
+esac
+'''
+
+
+@pytest.fixture
+def npm(world, monkeypatch, tmp_path):
+    fake = tmp_path / "bin" / "npm"
+    fake.parent.mkdir()
+    fake.write_text(FAKE_NPM)
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    approved, log = tmp_path / "approved", tmp_path / "npm.log"
+    monkeypatch.setenv("APO_NPM_BIN", str(fake))
+    monkeypatch.setenv("FAKE_NPM_APPROVED", str(approved))
+    monkeypatch.setenv("FAKE_NPM_LOG", str(log))
+    monkeypatch.setattr(release_runner, "VERIFY_POLL_SECONDS", 0)
+    monkeypatch.setattr(release_runner.verify, "run_check",
+                        lambda check, repo_path=None: release_runner.verify.Result(True, "returned 200"))
+    _commit(world["repo"], "Publish to npm", **{".apo/release.toml": NPM_RECIPE,
+                                                 "package.json": '{\n  "name": "thing",\n  "version": "0.1.0"\n}\n'})
+    return {"approve": lambda: approved.write_text("yes"), "log": log}
+
+
+def _waiting_for_signin(release_id, seconds=20):
+    import time
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        row = db.get_release(db.get_connection(), release_id)
+        step = next((s for s in row["steps"] if s["key"] == "publish"), None)
+        if step and step.get("signin") or row["status"] != "running":
+            return row, step
+        time.sleep(0.05)
+    raise AssertionError("the publish never asked for a sign-in")
+
+
+def test_a_local_npm_publish_waits_for_your_security_key_then_publishes(client, world, npm):
+    import threading
+    conn = db.get_connection()
+    release_id = release_runner.create(conn, world["project"], world["folder"])
+    worker = threading.Thread(target=release_runner.run, args=(release_id,))
+    worker.start()
+
+    row, step = _waiting_for_signin(release_id)
+
+    assert row["status"] == "running", row["error"]
+    assert step["signin"] == "https://www.npmjs.com/auth/cli/abc-123" and step["status"] == "running"
+    page = client.get(f"/releases/{release_id}").text
+    assert re.search(r'<a [^>]*href="https://www.npmjs.com/auth/cli/abc-123"[^>]*target="_blank"[^>]*>[^<]*'
+                     r'(<svg.*?</svg>)?Confirm with your security key', page, re.S)
+    assert [n["href"] for n in client.get("/api/notify").json()["notify"]] == [f"/releases/{release_id}"]
+    assert client.get("/api/notify").json()["notify"] == []
+
+    npm["approve"]()
+    worker.join(30)
+
+    row = db.get_release(conn, release_id)
+    assert row["status"] == "done", row["error"]
+    assert _step(row, "publish")["detail"] == "Published thing@0.1.1 to npm" and not _step(row, "publish").get("signin")
+    assert _step(row, "verify")["status"] == "done"
+    calls = npm["log"].read_text().splitlines()
+    assert calls[0] == "install" and calls[1] == "publish --auth-type=web --access public"
+
+
+def test_nobody_confirming_stops_the_publish_and_retry_asks_again(world, npm, monkeypatch):
+    monkeypatch.setattr(release_runner, "SIGNIN_TIMEOUT", 0.5)
+
+    row = _release(world)
+
+    assert row["status"] == "failed" and _step(row, "publish")["status"] == "failed"
+    assert "Nobody confirmed" in row["error"]
+    npm["approve"]()
+    conn = db.get_connection()
+    release_runner.retry(conn, row["id"])
+    release_runner.run(row["id"])
+    assert db.get_release(conn, row["id"])["status"] == "done"
+
+
+def test_a_publish_npm_refuses_stops_with_npms_reason(world, npm, monkeypatch):
+    monkeypatch.setenv("FAKE_NPM_FAIL", "1")
+
+    row = _release(world)
+
+    assert row["status"] == "failed" and _step(row, "publish")["status"] == "failed"
+    assert "403 Forbidden" in row["error"] and "pushed" in row["error"]
+
+
+def test_the_release_page_says_npm_will_ask_for_your_security_key(client, world, npm):
+    html = client.get(f"/projects/{world['project']}/release?folder={world['folder']}").text
+
+    assert "Publishes thing to npm from here" in html and "security key" in html

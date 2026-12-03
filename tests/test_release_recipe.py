@@ -248,3 +248,46 @@ def test_the_guides_example_recipe_parses():
     recipe = release.parse_recipe(example.strip() + "\n")
 
     assert [t.kind for t in recipe.targets] == ["npm", "site", "local-install"]
+
+
+def test_an_npm_target_can_publish_from_here():
+    recipe = release.parse_recipe('''
+[version]
+files = [{ path = "package.json", pattern = '"version": "{version}"' }]
+[[targets]]
+kind = "npm"
+package = "@acme/thing"
+publish = "local"
+access = "public"
+''')
+
+    target = recipe.targets[0]
+    assert (target.publish, target.access) == ("local", "public")
+    assert release.publish_command(target) == ["npm", "publish", "--auth-type=web", "--access", "public"]
+    assert release.target_check(target, "1.0.0")["url"].endswith("/@acme%2Fthing/1.0.0")
+
+
+def test_an_npm_target_publishes_from_ci_unless_it_says_otherwise():
+    recipe = release.parse_recipe('''
+[version]
+files = [{ path = "a.py", pattern = "v={version}" }]
+[[targets]]
+kind = "npm"
+package = "thing"
+''')
+
+    assert recipe.targets[0].publish == "ci"
+
+
+@pytest.mark.parametrize("line, complaint", [("publish = 'elsewhere'", "publish"), ("access = 'secret'", "access")])
+def test_an_npm_target_with_a_bad_publish_or_access_says_so(line, complaint):
+    with pytest.raises(release.RecipeError) as caught:
+        release.parse_recipe(f'''
+[version]
+files = [{{ path = "a.py", pattern = "v={{version}}" }}]
+[[targets]]
+kind = "npm"
+package = "thing"
+{line}
+''')
+    assert complaint in str(caught.value)
