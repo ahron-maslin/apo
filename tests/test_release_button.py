@@ -506,6 +506,17 @@ case "$1" in
     exit 0 ;;
   publish)
     echo "npm notice Publishing to https://registry.npmjs.org/ with tag latest"
+    if [ ! -t 0 ] || [ ! -t 1 ]; then
+      echo "npm error code EOTP" >&2
+      echo "npm error This operation requires a one-time password from your authenticator." >&2
+      exit 1
+    fi
+    if [ -n "$FAKE_NPM_CLASSIC_OTP" ]; then
+      echo "This operation requires a one-time password."
+      printf "Enter OTP: "
+      read otp
+      exit 1
+    fi
     if [ "$FAKE_NPM_FAIL" = "404" ]; then
       echo "npm error code E404" >&2
       echo "npm error 404 Not Found - PUT https://registry.npmjs.org/thing - Not found" >&2
@@ -863,3 +874,30 @@ def test_an_npm_404_on_publish_says_what_it_usually_means(world, npm, monkeypatc
     row = _release(world)
 
     assert "isn't allowed to publish thing" in row["error"] and "npm whoami" in row["error"]
+
+
+def test_npm_publishes_in_a_terminal_so_it_offers_the_browser_link_instead_of_failing_for_an_otp(world, npm):
+    """Without a terminal, npm fails with EOTP rather than print the link to confirm in."""
+    import threading
+    conn = db.get_connection()
+    release_id = release_runner.create(conn, world["project"], world["folder"])
+    worker = threading.Thread(target=release_runner.run, args=(release_id,))
+    worker.start()
+
+    row, step = _waiting_for_signin(release_id)
+
+    assert step and step.get("signin") == "https://www.npmjs.com/auth/cli/abc-123", row["error"]
+    npm["approve"]()
+    worker.join(30)
+    row = db.get_release(conn, release_id)
+    assert row["status"] == "done", row["error"]
+    assert "\r" not in row["log"]
+
+
+def test_an_npm_that_wants_an_authenticator_code_stops_and_says_so(world, npm, monkeypatch):
+    monkeypatch.setenv("FAKE_NPM_CLASSIC_OTP", "1")
+
+    row = _release(world)
+
+    assert row["status"] == "failed" and _step(row, "publish")["status"] == "failed"
+    assert "one-time password from an authenticator app" in row["error"]
