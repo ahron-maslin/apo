@@ -14,7 +14,7 @@
     </div>
 
     {% if release_error %}<p class="delivery tone-danger">{{ icon("alert") }}<span>{{ release_error }}</span></p>{% endif %}
-    {% if r.error %}<p class="delivery tone-danger">{{ icon("alert") }}<span>{{ r.error }}</span></p>{% endif %}
+    {% if r.error %}<p class="delivery tone-danger release-error">{{ icon("alert") }}<span>{{ r.error }}</span></p>{% endif %}
     {% if r.status in ("failed", "interrupted") %}
       <div class="release-actions">
         {% if pushed %}

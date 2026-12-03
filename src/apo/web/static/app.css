@@ -1567,6 +1567,7 @@ form.settings-body { padding: 0; margin: 0; }
 .release-problems .delivery { margin-top: 0; color: var(--tone); }
 .delivery.tone-danger { color: var(--danger); }
 .release-signin { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: var(--s-1) 0; }
+.release-error { white-space: pre-line; }
 .release-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
 .release-actions + .field-hint { margin-bottom: var(--s-4); }
 .release-log {

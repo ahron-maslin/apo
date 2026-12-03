@@ -99,7 +99,7 @@
             {% if plan.test %}<li>Runs <code>{{ plan.test }}</code></li>{% else %}<li>Runs no tests: the recipe has no <code>test</code></li>{% endif %}
             <li>Moves {{ plan.branch }} to the release, tags it {{ plan.tag }}, and pushes both to {{ plan.remote }}{% if plan.workflow %}, which starts <code>{{ plan.workflow }}</code>{% endif %}</li>
             {% for t in plan.targets if t.publish_here %}
-              <li>Publishes {{ t.label | replace("npm: ", "") }} to npm from here with <code>{{ t.publish_here | join(" ") }}</code>. If your npm account uses a security key, the release page shows a link to confirm in, and waits for you.</li>
+              <li>Publishes {{ t.label | replace("npm: ", "") }} to npm from here with <code>{{ t.publish_here | join(" ") }}</code>. If npm isn't signed in on this machine it signs in first, and either way the release page shows the link to confirm in (with your security key), then waits for you.</li>
             {% endfor %}
             {% for t in plan.targets if t.install %}
               <li>Installs {{ plan.tag }} into {{ t.label | replace("Installed copy: ", "") }}{% if t.restart_dashboard %}, then restarts this dashboard{% endif %}</li>

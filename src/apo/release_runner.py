@@ -79,9 +79,50 @@ def _git(path, *args: str, timeout: float = GIT_TIMEOUT) -> subprocess.Completed
         return subprocess.CompletedProcess([], 1, "", str(exc))
 
 
-def _last_line(out: subprocess.CompletedProcess) -> str:
-    lines = [line for line in (out.stderr or out.stdout or "").strip().splitlines() if line.strip()]
-    return lines[-1].strip() if lines else "no output"
+def _command(out: subprocess.CompletedProcess) -> str:
+    """The command as you'd type it: git's -C <folder> left out."""
+    args = [str(a) for a in (out.args if isinstance(out.args, (list, tuple)) else [out.args])]
+    if len(args) > 2 and args[0] == "git" and args[1] == "-C":
+        args = ["git", *args[3:]]
+    return " ".join(shlex.quote(a) for a in args)
+
+
+def _reason(out: subprocess.CompletedProcess, lines: int = 8) -> str:
+    """Everything a failed command said about why (its last few lines), or that it said
+    nothing, so an error never reads "no output"."""
+    said = [line.rstrip() for line in (out.stderr or out.stdout or "").splitlines() if line.strip()]
+    if not said:
+        return f"{_command(out)} exited with {out.returncode} and printed nothing"
+    return "\n".join(said[-lines:])
+
+
+def _npm_said(log: str) -> str:
+    """npm's own error lines from the last command in the log, without the pointer to its
+    debug log, which only says where more is."""
+    last = log.rsplit("\n$ ", 1)[-1]
+    said = [line.rstrip() for line in last.splitlines()
+            if re.match(r"npm (error|ERR!) ", line) and "A complete log" not in line
+            and not re.fullmatch(r"npm (error|ERR!) \d{3}\s*", line)]
+    return "\n".join(said[:6]) if said else _tail(last, 6)
+
+
+def _npm_hint(said: str, package: str) -> str:
+    if re.search(r"\bE40[14]\b|ENEEDAUTH|\b40[14] (Not Found|Unauthorized)", said):
+        return (f"\nnpm answers 401 or 404 when the account signed in here isn't allowed to publish {package}: "
+                f"check that `npm whoami` names one of its owners.")
+    return ""
+
+
+def _quick(command: list[str], cwd: str, timeout: float = GH_TIMEOUT) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(command, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=timeout,
+                              stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return subprocess.CompletedProcess(command, 1, "", str(exc))
+
+
+def _tail(text: str, lines: int = 8) -> str:
+    return "\n".join([line.rstrip() for line in text.splitlines() if line.strip()][-lines:])
 
 
 def _sha(path, ref: str) -> str | None:
@@ -100,9 +141,13 @@ def _folder(conn, project_id: int, repository_id: int) -> dict:
     return folder
 
 
-def preflight(path: str, recipe: release.Recipe, tag: str | None, fetch: bool = False) -> list[str]:
+def preflight(path: str, recipe: release.Recipe, tag: str | None, fetch: bool = False,
+              failed: list | None = None) -> list[str]:
     """What stops a release from this folder now. fetch first asks the remote, so
-    "behind" is current rather than as of the last fetch."""
+    "behind" and whether the tag is taken are current rather than as of the last fetch.
+    Only the branch is fetched: fetching every tag made git refuse over any old tag that
+    differs from the remote's, which the release never touches. Commands that fail go
+    in failed, for the release's output."""
     branch = recipe.branch
     local = _sha(path, f"refs/heads/{branch}")
     if not local:
@@ -111,15 +156,27 @@ def preflight(path: str, recipe: release.Recipe, tag: str | None, fetch: bool = 
     blocked = changelog.checkout_blocked(branch, changelog.checkout_of(path, branch))
     if blocked:
         problems.append(blocked)
+    fetched = False
     if fetch:
-        out = _git(path, "fetch", "--quiet", "--tags", recipe.remote, branch, timeout=FETCH_TIMEOUT)
-        if out.returncode != 0:
-            problems.append(f"Couldn't fetch from {recipe.remote}: {_last_line(out)}")
+        out = _git(path, "fetch", recipe.remote, branch, timeout=FETCH_TIMEOUT)
+        fetched = out.returncode == 0
+        if not fetched:
+            problems.append(f"Couldn't fetch {branch} from {recipe.remote}:\n{_reason(out)}")
+            if failed is not None:
+                failed.append(out)
     remote = _sha(path, f"refs/remotes/{recipe.remote}/{branch}")
     if remote and not _is_ancestor(path, remote, local):
         problems.append(f"{branch} is behind {recipe.remote}/{branch}: pull first, then release.")
     if tag and _sha(path, f"refs/tags/{tag}"):
         problems.append(f"The tag {tag} already exists. Delete it, or release a bigger bump.")
+    elif tag and fetched:
+        out = _git(path, "ls-remote", "--tags", recipe.remote, f"refs/tags/{tag}", timeout=FETCH_TIMEOUT)
+        if out.returncode != 0:
+            problems.append(f"Couldn't ask {recipe.remote} whether {tag} exists:\n{_reason(out)}")
+            if failed is not None:
+                failed.append(out)
+        elif out.stdout.strip():
+            problems.append(f"The tag {tag} is already on {recipe.remote}. Release a bigger bump, or delete it there.")
     return problems
 
 
@@ -304,6 +361,12 @@ class _Job:
         self.log = text[-LOG_LIMIT:]
         self.save(log=self.log)
 
+    def record(self, out: subprocess.CompletedProcess) -> None:
+        """A command and all it printed, in the release's output."""
+        said = f"{out.stdout or ''}{out.stderr or ''}".rstrip()
+        entry = f"$ {_command(out)}\n" + (f"{said}\n" if said else "") + f"(exit {out.returncode})"
+        self.output(f"{self.log}\n{entry}" if self.log else entry)
+
     def fail(self, error: str) -> None:
         if self.current:
             self._step(self.current)["status"] = "failed"
@@ -316,7 +379,7 @@ def _scratch_checkout(path: str, commit: str) -> tuple[str, str]:
     out = _git(path, "worktree", "add", "--quiet", "--detach", checkout, commit)
     if out.returncode != 0:
         shutil.rmtree(scratch, ignore_errors=True)
-        raise _Stop(f"Couldn't make a scratch checkout: {_last_line(out)}")
+        raise _Stop(f"Couldn't make a scratch checkout:\n{_reason(out)}")
     return scratch, checkout
 
 
@@ -436,9 +499,12 @@ def _before_push(r: _Release) -> None:
     recipe = release.load_recipe(path)
     if recipe is None:
         raise _Stop(f"There's no {release.RECIPE_PATH} here any more.")
-    problems = preflight(path, recipe, row["tag"], fetch=True)
+    failed: list = []
+    problems = preflight(path, recipe, row["tag"], fetch=True, failed=failed)
+    for out in failed:
+        job.record(out)
     if problems:
-        raise _Stop(" ".join(problems))
+        raise _Stop("\n".join(problems))
     branch = recipe.branch
     base = _sha(path, f"refs/heads/{branch}")
     job.done()
@@ -467,7 +533,8 @@ def _before_push(r: _Release) -> None:
     _git(checkout, "add", "--", *files)
     out = _git(checkout, "commit", "--quiet", "-m", f"Release {version}" + (f"\n\n{notes}" if notes else ""))
     if out.returncode != 0:
-        raise _Stop(f"Couldn't commit the version bump: {_last_line(out)}")
+        job.record(out)
+        raise _Stop(f"Couldn't commit the version bump:\n{_reason(out)}")
     release_sha = _sha(checkout, "HEAD")
     job.done(f"{current} → {version} in {', '.join(files)}")
 
@@ -478,7 +545,8 @@ def _before_push(r: _Release) -> None:
     else:
         code = _run_tests(command, checkout, job)
         if code != 0:
-            raise _Stop(f"The tests failed (exit {code}). Nothing was tagged or pushed, and {branch} is as it was.")
+            raise _Stop(f"The tests failed (exit {code}). Nothing was tagged or pushed, and {branch} is as it was. "
+                        f"The end of their output:\n{_tail(job.log, 6)}")
         job.done(_last_output_line(job.log))
 
     job.begin("update")
@@ -491,22 +559,26 @@ def _before_push(r: _Release) -> None:
     else:
         out = _git(path, "update-ref", "-m", f"release {version}", f"refs/heads/{branch}", release_sha, base)
     if out.returncode != 0:
-        raise _Stop(f"{branch} changed while the release was being prepared, so it wasn't moved. "
-                    f"Nothing was tagged or pushed; release again.")
+        job.record(out)
+        raise _Stop(f"{branch} couldn't be moved to the release, so nothing was tagged or pushed; release again. "
+                    f"Usually it changed while the release was being prepared. git said:\n{_reason(out)}")
     job.done(f"{branch} is at {release_sha[:7]}")
 
     job.begin("tag")
     out = _git(path, "tag", "-a", tag, "-m", version + (f"\n\n{notes}" if notes else ""), release_sha)
     if out.returncode != 0:
-        raise _Stop(f"Couldn't tag {tag}: {_last_line(out)}. {branch} has the release commit; tag and push it by hand.")
+        job.record(out)
+        raise _Stop(f"Couldn't tag {tag}; {branch} has the release commit, so tag and push it by hand. "
+                    f"git said:\n{_reason(out)}")
     job.done(tag)
 
     job.begin("push")
-    out = _git(path, "push", "--atomic", "--quiet", recipe.remote, f"refs/heads/{branch}:refs/heads/{branch}",
+    out = _git(path, "push", "--atomic", recipe.remote, f"refs/heads/{branch}:refs/heads/{branch}",
                f"refs/tags/{tag}:refs/tags/{tag}", timeout=PUSH_TIMEOUT)
     if out.returncode != 0:
-        raise _Stop(f"The push failed: {_last_line(out)}. {branch} and {tag} are ready here; push them with "
-                    f"git push --atomic {recipe.remote} {branch} {tag}")
+        job.record(out)
+        raise _Stop(f"The push failed. {branch} and {tag} are ready here; push them with "
+                    f"git push --atomic {recipe.remote} {branch} {tag}. git said:\n{_reason(out)}")
     r.commit = release_sha
     job.done(f"{branch} and {tag}" + (f"; the tag starts {recipe.workflow}" if recipe.workflow else ""))
     job.save(commit_sha=release_sha)
@@ -521,15 +593,26 @@ def _publish_here(r: _Release) -> None:
     job.begin("publish")
     scratch, checkout = _scratch_checkout(r.path, r.tag)
     try:
-        before = job.log
+        whoami = _quick(release.npm_whoami_command(), checkout)
+        job.record(whoami)
+        if whoami.returncode != 0:
+            command = release.npm_login_command()
+            try:
+                code = _run_logged(command, checkout, job, SIGNIN_TIMEOUT + 60, signin=True,
+                                   prefix=f"{job.log}\n$ {' '.join(command)}\n")
+            except _Stop as stop:
+                raise _Stop(f"Signing in to npm: {stop} The tag is pushed; Retry asks again.") from None
+            if code != 0:
+                raise _Stop(f"Signing in to npm failed; the tag is pushed, so Retry asks again. "
+                            f"npm said:\n{_npm_said(job.log)}")
         command = release.install_dependencies_command(checkout)
         try:
-            code = _run_logged(command, checkout, job, INSTALL_TIMEOUT, prefix=f"{before}\n$ {' '.join(command)}\n")
+            code = _run_logged(command, checkout, job, INSTALL_TIMEOUT, prefix=f"{job.log}\n$ {' '.join(command)}\n")
         except _Stop as stop:
             raise _Stop(f"Installing the package's dependencies: {stop} The tag is pushed; Retry publishes again.") from None
         if code != 0:
-            raise _Stop(f"Installing the package's dependencies failed: {_last_output_line(job.log)}. "
-                        f"The tag is pushed; Retry publishes again.")
+            raise _Stop(f"Installing the package's dependencies failed; the tag is pushed, so Retry publishes again. "
+                        f"npm said:\n{_npm_said(job.log)}")
         for target in targets:
             command = release.publish_command(target)
             try:
@@ -538,8 +621,9 @@ def _publish_here(r: _Release) -> None:
             except _Stop as stop:
                 raise _Stop(f"npm publish of {target.package}: {stop} The tag is pushed; Retry asks again.") from None
             if code != 0:
-                raise _Stop(f"npm publish of {target.package} failed: {_last_output_line(job.log)}. "
-                            f"The tag is pushed; Retry publishes again.")
+                said = _npm_said(job.log)
+                raise _Stop(f"npm publish of {target.package} failed; the tag is pushed, so Retry publishes again. "
+                            f"npm said:\n{said}{_npm_hint(said, target.package)}")
         job.done(", ".join(f"Published {t.package}@{r.version} to npm" for t in targets))
     finally:
         _remove_scratch(r.path, scratch)
@@ -677,9 +761,9 @@ def _install(r: _Release) -> None:
                                  errors="replace", timeout=INSTALL_TIMEOUT)
         except (OSError, subprocess.SubprocessError) as exc:
             raise _Stop(f"Couldn't install into {label}: {exc}. The release itself is pushed.") from None
-        job.output(f"{job.log}\n{out.stdout}{out.stderr}")
+        job.record(out)
         if out.returncode != 0:
-            raise _Stop(f"Installing into {label} failed: {_last_line(out)}. The release itself is pushed.")
+            raise _Stop(f"Installing into {label} failed; the release itself is pushed. pip said:\n{_reason(out)}")
         if release.installed_version(target) != version:
             raise _Stop(f"{label} doesn't have {version} after installing. The release itself is pushed.")
     job.done(", ".join(release.target_label(t) for t in installs))

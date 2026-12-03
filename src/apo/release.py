@@ -265,6 +265,16 @@ def publish_command(target: Target) -> list[str]:
     return [npm_bin(), "publish", "--auth-type=web", *(["--access", target.access] if target.access else [])]
 
 
+def npm_whoami_command() -> list[str]:
+    return [npm_bin(), "whoami"]
+
+
+def npm_login_command() -> list[str]:
+    """npm's browser sign-in: it prints a link to confirm in (with a security key, if the
+    account has one) and waits for it."""
+    return [npm_bin(), "login", "--auth-type=web"]
+
+
 def install_dependencies_command(checkout) -> list[str]:
     """What a fresh checkout needs before npm publish can build it."""
     return [npm_bin(), "ci" if (Path(checkout) / "package-lock.json").is_file() else "install"]
