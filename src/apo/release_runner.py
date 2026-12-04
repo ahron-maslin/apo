@@ -642,10 +642,12 @@ def _before_push(r: _Release) -> None:
 
 
 def _npm_env() -> dict:
-    """npm in a terminal, printing its links rather than opening a browser, without colours
-    or a progress bar to clutter the output."""
-    return {**os.environ, "npm_config_browser": "false", "npm_config_color": "false",
-            "npm_config_progress": "false", "NO_COLOR": "1", "TERM": "dumb"}
+    """npm without colours or a progress bar to clutter the output. Not browser=false:
+    npm waits between its checks for your confirmation on a timer that doesn't keep it
+    running, and only its "Press ENTER to open in the browser" prompt does; without
+    the prompt it exits at once with "Exit handler never called!"."""
+    return {**os.environ, "npm_config_color": "false", "npm_config_progress": "false", "NO_COLOR": "1",
+            "TERM": "dumb"}
 
 
 def _publish_here(r: _Release) -> None:
