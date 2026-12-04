@@ -496,6 +496,10 @@ case "$1" in
   login)
     echo "Login at:"
     echo "https://www.npmjs.com/login?next=/login/cli/xyz-789"
+    if [ "$npm_config_browser" = "false" ]; then
+      echo "npm error Exit handler never called!" >&2
+      exit 1
+    fi
     i=0
     while [ ! -f "$FAKE_NPM_APPROVED" ]; do
       i=$((i + 1)); [ $i -gt 600 ] && exit 1
@@ -533,6 +537,10 @@ case "$1" in
     fi
     echo "Authenticate your account at:"
     echo "https://www.npmjs.com/auth/cli/abc-123"
+    if [ "$npm_config_browser" = "false" ]; then
+      echo "npm error Exit handler never called!" >&2
+      exit 1
+    fi
     i=0
     while [ ! -f "$FAKE_NPM_APPROVED" ]; do
       i=$((i + 1)); [ $i -gt 600 ] && exit 1
@@ -893,6 +901,13 @@ def test_npm_publishes_in_a_terminal_so_it_offers_the_browser_link_instead_of_fa
     row = db.get_release(conn, release_id)
     assert row["status"] == "done", row["error"]
     assert "\r" not in row["log"]
+
+
+def test_npm_keeps_its_browser_prompt_which_is_what_keeps_it_waiting_for_you(world, npm):
+    """npm waits between checks on a timer that doesn't hold Node open; with
+    browser=false it drops the "Press ENTER" prompt that does, and exits at once with
+    "Exit handler never called!" (as the fake does here)."""
+    assert "npm_config_browser" not in release_runner._npm_env()
 
 
 def test_an_npm_that_wants_an_authenticator_code_stops_and_says_so(world, npm, monkeypatch):
