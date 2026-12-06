@@ -1,7 +1,7 @@
 {#
   One Now item with its moves. Context: item, lane, glyph; item_next (where every
   form returns to, default "/"); item_open_answer (open the answer box, for the
-  lightning round).
+  lightning round); item_in_project (on that project's own page: no project badge).
 #}
 {% from "_macros.html" import icon, ref, due_badge, stuck_badge, snooze_day_form %}
 {% from "_project_macros.html" import note_count_badge, close_menu %}
@@ -11,7 +11,7 @@
   <div class="now-main">
     <div class="now-head">
       <div class="now-head-main">
-      {% if item.project_name %}<span class="badge badge--square tone-neutral now-project">{{ item.project_name }}</span>{% endif %}
+      {% if item.project_name and not item_in_project %}<span class="badge badge--square tone-neutral now-project">{{ item.project_name }}</span>{% endif %}
       {% if item.decision %}
         <a class="now-title" href="/decisions/{{ item.decision.id }}?from=now">{{ ref(item.decision.id) }}{{ item.title }}</a>
       {% elif item.session %}
@@ -148,6 +148,23 @@
       <p class="hint">Run <code>apo projects</code> for the merge command.</p>
     {% elif item.kind == "missing_folder" %}
       <a class="section-link" href="/projects/{{ item.project_id }}/settings#folders">{{ icon("folder") }}Set its new path</a>
+    {% elif item.kind == "release" %}
+      <div class="now-actions">
+        {% if item.pushed %}
+          <form method="post" action="/releases/{{ item.release.id }}/retry" class="inline-form">
+            <button type="submit" class="btn btn--primary btn--sm" data-now-primary>{{ icon("zap") }}Retry from where it stopped</button>
+          </form>
+        {% else %}
+          <a class="btn btn--primary btn--sm" data-now-primary href="/projects/{{ item.project_id }}/release?folder={{ item.release.repository_id }}">Release again</a>
+        {% endif %}
+        <form method="post" action="/releases/{{ item.release.id }}/hand-off" class="inline-form">
+          <button type="submit" class="btn btn--secondary btn--sm">Hand to an agent</button>
+        </form>
+        <form method="post" action="/releases/{{ item.release.id }}/dismiss" class="inline-form">
+          <input type="hidden" name="next" value="{{ item_next }}">
+          <button type="submit" class="btn btn--ghost btn--sm">Dismiss</button>
+        </form>
+      </div>
     {% endif %}
 
     {% if item.kind == "transit" and not item.decision.live_session and not item.decision.dispatched and item.decision.repository_id is not none %}

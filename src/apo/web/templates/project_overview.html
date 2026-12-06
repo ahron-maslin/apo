@@ -39,6 +39,27 @@
       <p class="work-needs-you">{{ icon("zap") }}<span>{% if waiting.n %}<strong>{{ waiting.n }} waiting on you</strong>{% else %}Nothing here is waiting on you{% endif %}.</span>
         <a class="section-link" href="/?project={{ p.name | urlencode }}" data-hotkey="o">Open in Now <kbd aria-hidden="true">o</kbd></a></p>
       {{ due_buckets(work, "/projects/" ~ p.id ~ "/work") }}
+      {% if waiting.n %}
+      {% set glyphs = {"problems": "✕", "your_move": "●", "asks": "◐"} %}
+      <section class="section overview-waiting" id="waiting" aria-label="Waiting on you">
+        {% set rows = items | selectattr(0, "in", glyphs) | list %}
+        <div class="now-list surface">
+          {% for lane, item in rows[:8] %}
+            {% with glyph = glyphs[lane], item_next = "/projects/" ~ p.id, item_in_project = true %}{% include "_now_item.html" %}{% endwith %}
+          {% endfor %}
+        </div>
+        {% if rows | length > 8 %}
+        <details class="disclosure overview-waiting-more">
+          <summary>{{ icon("chevron-right", cls="chev") }}{{ rows | length - 8 }} more waiting</summary>
+          <div class="now-list surface">
+            {% for lane, item in rows[8:] %}
+              {% with glyph = glyphs[lane], item_next = "/projects/" ~ p.id, item_in_project = true %}{% include "_now_item.html" %}{% endwith %}
+            {% endfor %}
+          </div>
+        </details>
+        {% endif %}
+      </section>
+      {% endif %}
     </div>
 
     {% set repos = ready_to_merge | selectattr("branches") | list %}

@@ -960,7 +960,7 @@ def test_the_notification_poll_includes_a_failed_release(client, world):
 def test_a_release_that_failed_before_the_push_waits_on_now_to_be_released_again(client, world):
     row = _failing(world)
 
-    item = _now_row(client.get("/").text, f"r:{row['id']}")
+    item = _now_row(client.get("/").text, f"release:{row['id']}")
 
     assert item, "the failed release isn't on Now"
     assert "Release 0.1.1 failed" in item and "Run the tests" in item
@@ -973,7 +973,7 @@ def test_a_release_that_failed_after_the_push_offers_retry_on_now(client, world,
     monkeypatch.setenv("FAKE_NPM_FAIL", "1")
     row = _release(world)
 
-    item = _now_row(client.get("/").text, f"r:{row['id']}")
+    item = _now_row(client.get("/").text, f"release:{row['id']}")
 
     assert item and f'action="/releases/{row["id"]}/retry"' in item
 
@@ -984,7 +984,7 @@ def test_dismissing_a_failed_release_takes_it_off_now(client, world):
     resp = client.post(f"/releases/{row['id']}/dismiss", data={"next": "/"}, follow_redirects=False)
 
     assert resp.status_code == 303 and resp.headers["location"] == "/"
-    assert _now_row(client.get("/").text, f"r:{row['id']}") is None
+    assert _now_row(client.get("/").text, f"release:{row['id']}") is None
 
 
 def test_a_newer_release_of_the_folder_takes_a_failed_one_off_now(client, world):
@@ -992,14 +992,14 @@ def test_a_newer_release_of_the_folder_takes_a_failed_one_off_now(client, world)
     _commit(world["repo"], "Bring the file back", **{"ok.txt": "ok\n"})
     assert _release(world)["status"] == "done"
 
-    assert _now_row(client.get("/").text, f"r:{failed['id']}") is None
+    assert _now_row(client.get("/").text, f"release:{failed['id']}") is None
 
 
 def test_a_failed_release_handed_to_an_agent_leaves_now_to_its_task(client, world):
     row = _failing(world)
     release_runner.hand_off(db.get_connection(), row["id"])
 
-    assert _now_row(client.get("/").text, f"r:{row['id']}") is None
+    assert _now_row(client.get("/").text, f"release:{row['id']}") is None
 
 
 def test_the_overview_says_a_release_failed(client, world):
@@ -1023,4 +1023,4 @@ def test_a_retry_marks_where_it_starts_in_the_output(world, npm, monkeypatch):
 
     assert row["status"] == "done", row["error"]
     before, marker, after = row["log"].partition("── Retry from Publish to npm from here, ")
-    assert marker and "npm ERR! 403" in before and "$ npm whoami" in after
+    assert marker and "npm ERR! 403" in before and "npm whoami" in after

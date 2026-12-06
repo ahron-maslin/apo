@@ -4449,6 +4449,21 @@ def now_queue(conn: sqlite3.Connection, project_id: int | None = None) -> dict:
         problems.append({"key": f"folder:{shared['path']}", "kind": "folder", "project_name": None,
                          "title": "Two projects share one folder",
                          "reason": f"{', '.join(shared['projects'])} at {shared['path']}", "since": None})
+    names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM projects")}
+    for rel in failed_releases_waiting(conn):
+        if rel["project_id"] in archived or not mine(rel["project_id"]):
+            continue
+        stopped = next((s for s in rel["steps"] if s["status"] in ("failed", "running")), None)
+        said = (rel["error"] or "").strip().splitlines()
+        problems.append({
+            "key": f"release:{rel['id']}", "kind": "release", "release": rel, "project_id": rel["project_id"],
+            "project_name": names.get(rel["project_id"]), "href": f"/releases/{rel['id']}",
+            "pushed": any(s["key"] == "push" and s["status"] == "done" for s in rel["steps"]),
+            "title": f"Release {rel['version']} " + ("failed" if rel["status"] == "failed" else "was cut off"),
+            "reason": (f"Stopped at {stopped['label']}" if stopped else "Stopped")
+                      + (f": {said[0][:200]}" if said else ""),
+            "since": rel["finished_at"],
+        })
     for folder in missing_folders(conn):
         if folder["archived_at"] or not mine(folder["project_id"]):
             continue
@@ -6402,6 +6417,16 @@ def get_release(conn: sqlite3.Connection, release_id: int) -> dict | None:
 def list_releases(conn: sqlite3.Connection, project_id: int, limit: int = 5) -> list[dict]:
     return [_release_row(r) for r in conn.execute(
         "SELECT * FROM releases WHERE project_id = ? ORDER BY id DESC LIMIT ?", (project_id, limit))]
+
+
+def failed_releases_waiting(conn: sqlite3.Connection) -> list[dict]:
+    """Releases that stopped and still wait on you: the latest of their folder (a newer
+    one replaces them), not handed to an agent (its task carries it) and not dismissed."""
+    rows = conn.execute(
+        "SELECT r.* FROM releases AS r WHERE r.status IN ('failed', 'interrupted') AND r.task_id IS NULL "
+        "AND r.id = (SELECT MAX(id) FROM releases WHERE repository_id = r.repository_id) ORDER BY r.id"
+    ).fetchall()
+    return [_release_row(r) for r in rows if not get_ui_state(conn, f"release-dismissed:{r['id']}")]
 
 
 def running_release(conn: sqlite3.Connection, repository_id: int) -> dict | None:

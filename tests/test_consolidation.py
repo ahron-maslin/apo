@@ -65,6 +65,7 @@ def test_the_overview_lists_what_waits_on_you_with_its_moves(client, acme):
     rows = re.findall(r'<article class="now-row[^"]*" data-key="([^"]+)"', waiting.group(0))
     assert len(rows) == 1 and "Pick a font" in waiting.group(0) and "Pick a host" not in waiting.group(0)
     assert 'name="next" value="/"' not in waiting.group(0)
+    assert "now-project" not in waiting.group(0), "the project's own page repeats its name on every row"
 
 
 def test_an_overview_with_nothing_waiting_lists_nothing(client, db_path):
@@ -97,3 +98,17 @@ def test_the_shortcuts_follow_the_new_tabs(client, acme):
     dialog = re.search(r'<dialog class="shortcuts".*?</dialog>', html, re.S).group(0)
 
     assert "Overview, Work, Agents, History" in dialog and "Decisions" not in dialog
+
+
+def test_a_long_wait_list_shows_the_first_few_and_folds_the_rest(client, db_path):
+    conn = db.get_connection()
+    busy = db.get_or_create_project(conn, "busy")
+    for n in range(11):
+        db.create_decision_request(conn, project_id=busy["id"], title=f"Question {n}", question="Which?")
+
+    html = client.get(f"/projects/{busy['id']}").text
+
+    waiting = re.search(r'<section[^>]*id="waiting".*?</section>', html, re.S).group(0)
+    shown, folded = waiting.split('<details class="disclosure overview-waiting-more"', 1)
+    assert shown.count("data-now-row") == 8 and folded.count("data-now-row") == 3
+    assert "3 more waiting" in folded

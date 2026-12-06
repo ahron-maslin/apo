@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -696,6 +696,32 @@ def _publish_here(r: _Release) -> None:
         _remove_scratch(r.path, scratch)
 
 
+FAILURE_NOTICE_HOURS = 1
+
+
+def failures_due(conn) -> list[dict]:
+    """A browser notification for each release that stopped, once per time it stopped.
+    Outside the interruption budget, as you started it; only for the last hour, so
+    failures from before this was here don't all arrive at once."""
+    since = (datetime.now(timezone.utc) - timedelta(hours=FAILURE_NOTICE_HOURS)).isoformat()
+    found = []
+    for row in conn.execute("SELECT id FROM releases WHERE status IN ('failed', 'interrupted') AND finished_at >= ?",
+                            (since,)).fetchall():
+        item = db.get_release(conn, row["id"])
+        key = f"release-failed:{item['id']}:{item['finished_at']}"
+        if db.get_ui_state(conn, key):
+            continue
+        db.set_ui_state(conn, key, _now())
+        stopped = next((s for s in item["steps"] if s["status"] in ("failed", "running")), None)
+        said = (item["error"] or "").strip().splitlines()
+        found.append({"key": f"release-{item['id']}-failed", "href": f"/releases/{item['id']}",
+                      "title": f"{db.get_project_name(conn, item['project_id'])} {item['version']}: the release "
+                               + ("failed" if item["status"] == "failed" else "was cut off"),
+                      "body": (f"Stopped at {stopped['label']}" if stopped else "Stopped")
+                              + (f": {said[0][:160]}" if said else "")})
+    return found
+
+
 def signins_due(conn) -> list[dict]:
     """Browser notifications for releases waiting on you to confirm a sign-in, once each.
     They skip the interruption budget: you started the release and it's stuck on you."""
@@ -895,10 +921,13 @@ def retry(conn, release_id: int) -> None:
         raise ReleaseError("Nothing was pushed, so there's nothing to pick up: release again instead.")
     if db.running_release(conn, row["repository_id"]):
         raise ReleaseError("Another release of this folder is running.")
+    first = next((s for s in row["steps"] if s["status"] not in ("done", "skipped")), None)
     for step in row["steps"]:
         if step["status"] not in ("done", "skipped"):
             step.update(status="pending", detail=None)
-    db.update_release(conn, release_id, status="running", error=None, finished_at=None, steps=row["steps"])
+    marker = f"── Retry from {first['label'] if first else 'where it stopped'}, {datetime.now().astimezone():%H:%M} ──"
+    log = f"{row['log'].rstrip()}\n\n{marker}\n" if row["log"] else f"{marker}\n"
+    db.update_release(conn, release_id, status="running", error=None, finished_at=None, steps=row["steps"], log=log)
 
 
 def hand_off(conn, release_id: int) -> int:
