@@ -53,12 +53,27 @@ def test_history_holds_the_decision_log(client, acme, path):
     assert "Pick a host" in log and "Fly.io" in log and "data-filter-list" in log
 
 
-def test_the_overview_says_what_waits_on_you_and_leads_to_now(client, acme):
+def test_the_overview_lists_what_waits_on_you_with_its_moves(client, acme):
+    """Inside the project, as Now's own rows, so you don't leave it to act; Now still has
+    every project's."""
     html = client.get(f"/projects/{acme['id']}").text
 
-    assert 'id="needs-heading"' not in html
     line = re.search(r'<p class="work-needs-you".*?</p>', html, re.S).group(0)
     assert "1 waiting on you" in line and 'href="/?project=acme"' in line
+    waiting = re.search(r'<section[^>]*id="waiting".*?</section>', html, re.S)
+    assert waiting, "the overview doesn't list what waits on you"
+    rows = re.findall(r'<article class="now-row[^"]*" data-key="([^"]+)"', waiting.group(0))
+    assert len(rows) == 1 and "Pick a font" in waiting.group(0) and "Pick a host" not in waiting.group(0)
+    assert 'name="next" value="/"' not in waiting.group(0)
+
+
+def test_an_overview_with_nothing_waiting_lists_nothing(client, db_path):
+    conn = db.get_connection()
+    quiet = db.get_or_create_project(conn, "quiet")
+
+    html = client.get(f"/projects/{quiet['id']}").text
+
+    assert "Nothing here is waiting on you" in html and 'id="waiting"' not in html
 
 
 def test_this_week_is_part_of_the_weekly_report(client, acme):

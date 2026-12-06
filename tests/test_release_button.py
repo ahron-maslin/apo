@@ -917,3 +917,110 @@ def test_an_npm_that_wants_an_authenticator_code_stops_and_says_so(world, npm, m
 
     assert row["status"] == "failed" and _step(row, "publish")["status"] == "failed"
     assert "one-time password from an authenticator app" in row["error"]
+
+
+def _failing(world):
+    _commit(world["repo"], "Lose the file the tests need", **{"ok.txt": None})
+    return _release(world)
+
+
+def _now_row(html, key):
+    match = re.search(rf'<article[^>]*data-key="{re.escape(key)}".*?</article>', html, re.S)
+    return match.group(0) if match else None
+
+
+def test_a_failed_release_notifies_you_once(world):
+    row = _failing(world)
+    conn = db.get_connection()
+
+    due = release_runner.failures_due(conn)
+
+    assert len(due) == 1 and due[0]["href"] == f"/releases/{row['id']}"
+    assert "0.1.1" in due[0]["title"] and "failed" in due[0]["title"]
+    assert "Run the tests" in due[0]["body"]
+    assert release_runner.failures_due(conn) == []
+
+
+def test_a_failure_from_before_the_last_hour_doesnt_notify(world):
+    row = _failing(world)
+    conn = db.get_connection()
+    db.update_release(conn, row["id"], finished_at="2026-01-01T00:00:00+00:00")
+
+    assert release_runner.failures_due(conn) == []
+
+
+def test_the_notification_poll_includes_a_failed_release(client, world):
+    row = _failing(world)
+
+    hrefs = [n["href"] for n in client.get("/api/notify").json()["notify"]]
+
+    assert f"/releases/{row['id']}" in hrefs
+
+
+def test_a_release_that_failed_before_the_push_waits_on_now_to_be_released_again(client, world):
+    row = _failing(world)
+
+    item = _now_row(client.get("/").text, f"r:{row['id']}")
+
+    assert item, "the failed release isn't on Now"
+    assert "Release 0.1.1 failed" in item and "Run the tests" in item
+    assert f'href="/projects/{world["project"]}/release?folder={world["folder"]}"' in item
+    assert f'action="/releases/{row["id"]}/hand-off"' in item and f'action="/releases/{row["id"]}/dismiss"' in item
+    assert f'action="/releases/{row["id"]}/retry"' not in item
+
+
+def test_a_release_that_failed_after_the_push_offers_retry_on_now(client, world, npm, monkeypatch):
+    monkeypatch.setenv("FAKE_NPM_FAIL", "1")
+    row = _release(world)
+
+    item = _now_row(client.get("/").text, f"r:{row['id']}")
+
+    assert item and f'action="/releases/{row["id"]}/retry"' in item
+
+
+def test_dismissing_a_failed_release_takes_it_off_now(client, world):
+    row = _failing(world)
+
+    resp = client.post(f"/releases/{row['id']}/dismiss", data={"next": "/"}, follow_redirects=False)
+
+    assert resp.status_code == 303 and resp.headers["location"] == "/"
+    assert _now_row(client.get("/").text, f"r:{row['id']}") is None
+
+
+def test_a_newer_release_of_the_folder_takes_a_failed_one_off_now(client, world):
+    failed = _failing(world)
+    _commit(world["repo"], "Bring the file back", **{"ok.txt": "ok\n"})
+    assert _release(world)["status"] == "done"
+
+    assert _now_row(client.get("/").text, f"r:{failed['id']}") is None
+
+
+def test_a_failed_release_handed_to_an_agent_leaves_now_to_its_task(client, world):
+    row = _failing(world)
+    release_runner.hand_off(db.get_connection(), row["id"])
+
+    assert _now_row(client.get("/").text, f"r:{row['id']}") is None
+
+
+def test_the_overview_says_a_release_failed(client, world):
+    _failing(world)
+
+    html = client.get(f"/projects/{world['project']}").text
+
+    releasing = re.search(r'<section[^>]*id="release".*?</section>', html, re.S)
+    assert releasing and "Failed" in releasing.group(0)
+
+
+def test_a_retry_marks_where_it_starts_in_the_output(world, npm, monkeypatch):
+    monkeypatch.setenv("FAKE_NPM_FAIL", "1")
+    row = _release(world)
+    monkeypatch.delenv("FAKE_NPM_FAIL")
+    npm["approve"]()
+
+    release_runner.retry(db.get_connection(), row["id"])
+    release_runner.run(row["id"])
+    row = db.get_release(db.get_connection(), row["id"])
+
+    assert row["status"] == "done", row["error"]
+    before, marker, after = row["log"].partition("── Retry from Publish to npm from here, ")
+    assert marker and "npm ERR! 403" in before and "$ npm whoami" in after
