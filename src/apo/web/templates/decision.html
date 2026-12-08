@@ -265,9 +265,9 @@
         <h2>Connections</h2>
         <dl class="meta-list connections-list">
           {% if c.goal %}<dt>Goal</dt><dd><a href="/outcomes/{{ c.goal.id }}">{{ c.goal.title }}</a></dd>{% endif %}
-          {% if c.filed_by %}<dt>Asked by</dt><dd>{{ session_link(c.filed_by) }}</dd>{% endif %}
+          {% if c.filed_by %}<dt>Asked by</dt><dd>{{ session_link(c.filed_by, here=decision.id) }}</dd>{% endif %}
           {% if c.workers %}<dt>{{ "Agents" if c.workers | length > 1 else "Agent" }}</dt>
-            <dd>{% for w in c.workers %}{{ session_link(w) }}{% endfor %}</dd>{% endif %}
+            <dd>{% for w in c.workers %}{{ session_link(w, here=decision.id) }}{% endfor %}</dd>{% endif %}
           {% if merge %}<dt>Branch</dt><dd><a href="#work-heading"><code>{{ merge.branch }}</code></a>
             <span class="muted">{% if merge.merged %}merged into {{ merge.default_branch }}{% elif merge.unrelated %}no history in common with {{ merge.default_branch }}{% else %}{{ merge.ahead }} commit{{ "s" if merge.ahead != 1 }} not in {{ merge.default_branch }}{% endif %}</span></dd>{% endif %}
           {% if dependencies.blockers %}<dt>Waits on</dt>

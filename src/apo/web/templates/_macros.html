@@ -4,9 +4,15 @@
 
 {% macro ref(id) -%}<span class="ref">#{{ "%04d"|format(id) }}</span>{%- endmacro %}
 
-{% macro session_link(s, copy=True) -%}
+{# here: the item whose page this is. A session waiting on another item says which,
+   or its "Needs decision" reads as being about this one. #}
+{% macro session_link(s, copy=True, here=None) -%}
 <span class="session-link"><a href="/sessions/{{ s.id }}">{{ s.title or s.claude_session_id[:8] }}</a>
+  {% if s.display_status.startswith("blocked_") and s.current_blocker_id and s.current_blocker_id != here -%}
+  <a class="badge status-pill status-{{ s.display_status }}" href="/decisions/{{ s.current_blocker_id }}" title="{{ s.blocker_title }}"><span class="dot"></span><span class="status-text">{{ s.status_label }} on {{ "#%04d"|format(s.current_blocker_id) }}</span></a>
+  {%- else -%}
   <span class="badge status-pill status-{{ s.display_status }}"><span class="dot"></span><span class="status-text">{{ s.status_label }}</span></span>
+  {%- endif %}
   {%- if copy %} <button type="button" class="btn btn--ghost btn--xs" data-copy="{{ s.terminal_command }}" title="{{ s.terminal_command }}">{{ icon("terminal") }}Copy command</button>{% endif %}</span>
 {%- endmacro %}
 
