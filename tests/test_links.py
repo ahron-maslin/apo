@@ -57,6 +57,31 @@ def test_a_decision_page_links_the_session_that_asked(client, world):
     assert f'href="/sessions/{world["asker"]}"' in panel
 
 
+def _asker_chip(panel):
+    found = re.search(r'<dt>Asked by</dt><dd>(.*?)</dd>', panel, re.S)
+    assert found, "no Asked by row"
+    return found.group(1)
+
+
+def test_an_answered_decision_says_which_other_item_its_asker_now_waits_on(client, world):
+    conn = db.get_connection()
+    db.answer_decision_request(conn, world["asked"], "Stripe.")
+    later = db.create_decision_request(conn, project_id=world["project"]["id"], title="Which currency first?",
+                                       question="USD or EUR?", origin_session_id="asker-0002-bbbb")
+
+    chip = _asker_chip(_connections(client.get(f"/decisions/{world['asked']}").text))
+
+    assert f'href="/decisions/{later}"' in chip
+    assert f"#{later:04d}" in chip
+
+
+def test_the_item_its_asker_waits_on_does_not_link_to_itself(client, world):
+    chip = _asker_chip(_connections(client.get(f"/decisions/{world['asked']}").text))
+
+    assert "Needs decision" in chip
+    assert f'href="/decisions/{world["asked"]}"' not in chip
+
+
 def test_a_session_page_links_its_task_and_what_it_asked(client, world):
     worker = _connections(client.get(f"/sessions/{world['worker']}").text)
     asker = _connections(client.get(f"/sessions/{world['asker']}").text)
