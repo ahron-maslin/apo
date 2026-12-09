@@ -1269,6 +1269,16 @@ def retry_release(release_id: int):
     return RedirectResponse(f"/releases/{release_id}", status_code=303)
 
 
+@app.post("/releases/{release_id}/dismiss")
+def dismiss_release(release_id: int, next: str | None = Form(None)):
+    """Take a stopped release off Now, for one you've dealt with some other way."""
+    conn = db.get_connection()
+    if db.get_release(conn, release_id) is None:
+        raise HTTPException(status_code=404, detail="Release not found")
+    db.set_ui_state(conn, f"release-dismissed:{release_id}", datetime.now(timezone.utc).isoformat())
+    return RedirectResponse(_safe_next(next, f"/releases/{release_id}"), status_code=303)
+
+
 @app.post("/releases/{release_id}/hand-off")
 def hand_off_release(release_id: int):
     conn = db.get_connection()
@@ -1627,7 +1637,7 @@ def api_notify():
     doesn't count as viewing (no live-session reconcile): hooks keep state current."""
     conn = db.get_connection()
     due = db.notifications_due(conn)
-    due["notify"] = release_runner.signins_due(conn) + due["notify"]
+    due["notify"] = release_runner.signins_due(conn) + release_runner.failures_due(conn) + due["notify"]
     return due
 
 

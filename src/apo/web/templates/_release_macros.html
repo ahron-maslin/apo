@@ -12,5 +12,5 @@
 {%- endmacro %}
 
 {% macro release_line(r) -%}
-<a href="/releases/{{ r.id }}">{{ release_title(r) }}</a> · <time datetime="{{ r.created_at }}" title="{{ r.created_at | stamp }}">{{ r.created_at | ago }}</time>
+<a href="/releases/{{ r.id }}">{{ release_title(r) }}</a>{% if r.status != "done" %} {{ release_badge(r) }}{% endif %} · <time datetime="{{ r.created_at }}" title="{{ r.created_at | stamp }}">{{ r.created_at | ago }}</time>
 {%- endmacro %}
