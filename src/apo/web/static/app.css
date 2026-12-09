@@ -700,6 +700,7 @@ form.add-item .btn { --btn-h: 32px; }
 .history-answer b { font-weight: 500; color: var(--text-2); }
 .history-item time { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; padding-top: 2px; }
 .notes-list .history-item { grid-template-columns: minmax(0, 1fr); }
+.item-list .history-item { grid-template-columns: minmax(0, 1fr); padding: var(--s-3) var(--s-5); }
 .note-body { margin-top: var(--s-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ---------- Decision detail ---------- */
@@ -772,6 +773,7 @@ a.now-title:hover { text-decoration: underline; }
 .now-reason { color: var(--text-2); font-size: var(--fs-sm); line-height: 1.5; margin: 0;
               display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .now-actions { display: flex; align-items: flex-start; gap: var(--s-2); flex-wrap: wrap; }
+.now-actions .merge-note { display: block; flex-basis: 100%; margin-top: var(--s-1); }
 .now-answer { flex-basis: 100%; }
 .now-answer > summary { cursor: pointer; font-size: var(--fs-sm); color: var(--text-3); display: inline-flex; align-items: center; gap: var(--s-1); }
 .now-answer[open] > summary { margin-bottom: var(--s-3); }
@@ -1130,6 +1132,7 @@ a.now-title:hover { text-decoration: underline; }
 
 .apply-form { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; margin-top: var(--s-3); }
 .apply-form .field-hint { flex: 1; min-width: 14rem; }
+.merge-form .field-hint { flex-basis: 100%; }
 .session-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: var(--s-2); }
 .session-actions form { margin: 0; }
 

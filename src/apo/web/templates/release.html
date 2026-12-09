@@ -67,8 +67,8 @@
       <h2 class="section-title" id="release-items-heading">What's in it</h2>
       <span class="hint">The work this release carries</span>
     </div>
-    <ul class="history-list surface">
-      {% for i in shipped_items %}<li class="history-item"><a href="/decisions/{{ i.id }}">{{ ref(i.id) }}{{ i.title }}</a></li>{% endfor %}
+    <ul class="history-list surface item-list">
+      {% for i in shipped_items %}<li class="history-item"><a class="history-title" href="/decisions/{{ i.id }}">{{ ref(i.id) }}{{ i.title }}</a></li>{% endfor %}
     </ul>
   </section>
   {% endif %}

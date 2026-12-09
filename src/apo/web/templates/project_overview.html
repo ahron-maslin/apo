@@ -118,8 +118,8 @@
           {% if releasing | length > 1 %}<h4 class="merge-repo">{{ r.folder.label or r.folder.name }} <span class="muted">{{ r.folder.local_path | home }}</span></h4>{% endif %}
           <h3 class="shipping-stage-title">Merged, not released{% if r.unreleased %} ({{ r.unreleased | length }}){% endif %}</h3>
           {% if r.unreleased %}
-          <ul class="history-list surface shipping-items">
-            {% for i in r.unreleased[:8] %}<li class="history-item"><a href="/decisions/{{ i.id }}">{{ ref(i.id) }}{{ i.title }}</a></li>{% endfor %}
+          <ul class="history-list surface item-list shipping-items">
+            {% for i in r.unreleased[:8] %}<li class="history-item"><a class="history-title" href="/decisions/{{ i.id }}">{{ ref(i.id) }}{{ i.title }}</a></li>{% endfor %}
             {% if r.unreleased | length > 8 %}<li class="history-item muted">and {{ r.unreleased | length - 8 }} more</li>{% endif %}
           </ul>
           {% else %}

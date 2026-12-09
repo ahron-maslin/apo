@@ -129,7 +129,7 @@
         <input type="hidden" name="repository" value="{{ item.repository_id }}"><input type="hidden" name="branch" value="{{ item.branch }}">
         <button type="submit" class="btn btn--primary btn--sm" data-now-primary>Merge</button>
         <label class="inline-check"><input type="checkbox" name="clean_up" value="1" checked> then delete the branch and its worktree</label>
-        <span class="field-hint">apo checks only that it merges cleanly; it doesn't run your tests, so whether the merged work works is your call.</span>
+        <span class="field-hint merge-note">apo checks only that it merges cleanly; it doesn't run your tests, so whether the merged work works is your call.</span>
       </form>
       {% endif %}
     {% elif item.kind == "review" %}
@@ -140,7 +140,7 @@
         <input type="hidden" name="repository" value="{{ item.landing.repository_id }}"><input type="hidden" name="branch" value="{{ item.landing.branch }}">
         <button type="submit" class="btn btn--primary btn--sm" data-now-primary>{{ icon("git") }}Looks good, merge</button>
         <label class="inline-check"><input type="checkbox" name="clean_up" value="1" checked> then delete the branch and its worktree</label>
-        <span class="field-hint">Merges <code>{{ item.landing.branch }}</code> into {{ item.landing.default_branch }}. apo checks only that it merges cleanly; it doesn't run your tests, so whether the merged work works is your call.</span>
+        <span class="field-hint merge-note">Merges <code>{{ item.landing.branch }}</code> into {{ item.landing.default_branch }}. apo checks only that it merges cleanly; it doesn't run your tests, so whether the merged work works is your call.</span>
       </form>
       {% endif %}
       <form method="post" action="/sessions/{{ item.session.id }}/reviewed" class="inline-form now-actions">
