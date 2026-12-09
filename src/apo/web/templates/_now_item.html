@@ -129,12 +129,23 @@
         <input type="hidden" name="repository" value="{{ item.repository_id }}"><input type="hidden" name="branch" value="{{ item.branch }}">
         <button type="submit" class="btn btn--primary btn--sm" data-now-primary>Merge</button>
         <label class="inline-check"><input type="checkbox" name="clean_up" value="1" checked> then delete the branch and its worktree</label>
+        <span class="field-hint">apo checks only that it merges cleanly; it doesn't run your tests, so whether the merged work works is your call.</span>
       </form>
       {% endif %}
     {% elif item.kind == "review" %}
+      {% if item.landing %}
+      <form method="post" action="/sessions/{{ item.session.id }}/looks-good" class="inline-form now-actions"
+            data-confirm="Merge {{ item.landing.branch }} into {{ item.landing.default_branch }}?">
+        <input type="hidden" name="next" value="{{ item_next }}">
+        <input type="hidden" name="repository" value="{{ item.landing.repository_id }}"><input type="hidden" name="branch" value="{{ item.landing.branch }}">
+        <button type="submit" class="btn btn--primary btn--sm" data-now-primary>{{ icon("git") }}Looks good, merge</button>
+        <label class="inline-check"><input type="checkbox" name="clean_up" value="1" checked> then delete the branch and its worktree</label>
+        <span class="field-hint">Merges <code>{{ item.landing.branch }}</code> into {{ item.landing.default_branch }}. apo checks only that it merges cleanly; it doesn't run your tests, so whether the merged work works is your call.</span>
+      </form>
+      {% endif %}
       <form method="post" action="/sessions/{{ item.session.id }}/reviewed" class="inline-form now-actions">
         <input type="hidden" name="next" value="{{ item_next }}">
-        <button type="submit" class="btn btn--secondary btn--sm" data-now-primary>{{ icon("check") }}Reviewed</button>
+        <button type="submit" class="btn btn--secondary btn--sm"{% if not item.landing %} data-now-primary{% endif %}>{{ icon("check") }}Reviewed</button>
         {% if item.session.project_id %}<a class="btn btn--ghost btn--sm" href="/projects/{{ item.session.project_id }}/work?session={{ item.session.id }}#new-work">{{ icon("plus") }}Follow up</a>{% endif %}
       </form>
       {% if item.reply_plan and item.reply_plan.allowed %}

@@ -1,0 +1,27 @@
+{#
+  An item's trail from done to live (trail.item_trail). Context: trail, and for the
+  Merge button the item page's decision and merge.
+#}
+{% from "_macros.html" import icon %}
+{% set marks = {"done": "✓", "next": "●", "running": "◐", "failed": "✕", "pending": "○"} %}
+<ol class="trail" aria-label="Where this work is">
+  {% for s in trail.stops %}
+  <li class="trail-stop is-{{ s.state }}" data-stop="{{ s.key }}">
+    <span class="trail-marker" aria-hidden="true">{{ marks[s.state] }}</span>
+    <div class="trail-body">
+      <span class="trail-label">{% if s.href %}<a href="{{ s.href }}">{{ s.label | code_spans }}</a>{% else %}{{ s.label | code_spans }}{% endif %}</span>
+      {%- if s.detail %} <span class="trail-detail">{{ s.detail }}</span>{% endif %}
+      {%- if s.at %} <time class="trail-time" datetime="{{ s.at }}" title="{{ s.at | stamp }}">{{ s.at | ago }}</time>{% endif %}
+      {% if s.key == "merged" and s.state == "next" %}{% include "_work_location.html" %}{% endif %}
+      {% if s.retry_id %}
+        <form method="post" action="/releases/{{ s.retry_id }}/retry" class="inline-form trail-action">
+          <button type="submit" class="btn btn--primary btn--sm">{{ icon("zap") }}Retry from where it stopped</button>
+        </form>
+      {% endif %}
+      {% if s.release_href %}
+        <a class="btn btn--primary btn--sm trail-action" href="{{ s.release_href }}">{{ s.release_label }}</a>
+      {% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ol>

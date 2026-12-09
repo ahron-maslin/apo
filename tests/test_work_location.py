@@ -344,7 +344,8 @@ def test_the_page_notices_once_the_work_is_merged(client, acme):
 
     html = client.get(f"/decisions/{task}").text
 
-    assert f"Work is on branch <code>feature</code> (commit {head[:7]}) — merged into <code>master</code>." in html
+    merged = re.search(r'<li class="trail-stop is-done" data-stop="merged".*?</li>', html, re.S).group(0)
+    assert "Merged <code>feature</code> into <code>master</code>" in merged and head[:7] in merged
 
 
 def test_a_goal_step_done_on_an_unmerged_branch_says_so(client, acme):

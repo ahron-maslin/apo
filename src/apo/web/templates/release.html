@@ -1,5 +1,5 @@
 {% extends "projects_shell.html" %}
-{% from "_macros.html" import icon %}
+{% from "_macros.html" import icon, ref %}
 {% from "_release_macros.html" import release_title, release_badge %}
 
 {% block tab %}
@@ -60,6 +60,18 @@
     <p class="field-hint">Started <time datetime="{{ r.created_at }}">{{ r.created_at | stamp }}</time>{% if r.finished_at %}, finished <time datetime="{{ r.finished_at }}">{{ r.finished_at | stamp }}</time>{% endif %}.
       <a href="/projects/{{ r.project_id }}/release?folder={{ r.repository_id }}">Release page</a></p>
   </section>
+
+  {% if shipped_items %}
+  <section class="section" id="release-items" aria-labelledby="release-items-heading">
+    <div class="section-head">
+      <h2 class="section-title" id="release-items-heading">What's in it</h2>
+      <span class="hint">The work this release carries</span>
+    </div>
+    <ul class="history-list surface">
+      {% for i in shipped_items %}<li class="history-item"><a href="/decisions/{{ i.id }}">{{ ref(i.id) }}{{ i.title }}</a></li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
 
   {% if r.log %}
   <details class="section disclosure" id="release-output"{% if r.status in ("running", "failed") %} open{% endif %}>

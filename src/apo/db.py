@@ -20,7 +20,7 @@ from typing import Iterable
 from apo import config
 
 
-SCHEMA_VERSION = 26
+SCHEMA_VERSION = 27
 
 
 def data_version(conn: sqlite3.Connection) -> int:
@@ -76,6 +76,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
 
 
 _INDEXES = (
+    "CREATE INDEX IF NOT EXISTS ix_item_merges_item ON item_merges(item_id)",
+    "CREATE INDEX IF NOT EXISTS ix_release_items_item ON release_items(item_id)",
     "CREATE INDEX IF NOT EXISTS ix_checklist_session ON checklist_items(session_id, status)",
     "CREATE INDEX IF NOT EXISTS ix_sessions_status_seen ON sessions(status, last_seen_at)",
     "CREATE INDEX IF NOT EXISTS ix_sessions_project ON sessions(project_id, status)",
@@ -717,6 +719,22 @@ _TABLES = """
             task_id INTEGER,
             created_at TEXT NOT NULL,
             finished_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS item_merges (
+            id INTEGER PRIMARY KEY,
+            item_id INTEGER NOT NULL,
+            repository_id INTEGER,
+            branch TEXT NOT NULL,
+            into_branch TEXT,
+            commit_sha TEXT,
+            merged_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS release_items (
+            release_id INTEGER NOT NULL,
+            item_id INTEGER NOT NULL,
+            PRIMARY KEY (release_id, item_id)
         );
 """
 
@@ -3850,7 +3868,7 @@ def merge_projects(conn: sqlite3.Connection, from_project_id: int, into_project_
         twin = target_repos.get(_normalized_path(repo["local_path"]))
         if twin is not None:
             for table, column in (("decision_requests", "repository_id"), ("sessions", "repository_id"),
-                                  ("releases", "repository_id")):
+                                  ("releases", "repository_id"), ("item_merges", "repository_id")):
                 conn.execute(f"UPDATE {table} SET {column} = ? WHERE {column} = ?", (twin["id"], repo["id"]))
             conn.execute("DELETE FROM repositories WHERE id = ?", (repo["id"],))
             continue
@@ -6417,6 +6435,55 @@ def get_release(conn: sqlite3.Connection, release_id: int) -> dict | None:
 def list_releases(conn: sqlite3.Connection, project_id: int, limit: int = 5) -> list[dict]:
     return [_release_row(r) for r in conn.execute(
         "SELECT * FROM releases WHERE project_id = ? ORDER BY id DESC LIMIT ?", (project_id, limit))]
+
+
+def record_item_merge(conn: sqlite3.Connection, item_id: int, repository_id: int | None, branch: str,
+                      into_branch: str | None, commit_sha: str | None) -> None:
+    """That an item's branch went into the default branch, at which commit of the branch:
+    what its trail and the next release go by once the branch itself is gone."""
+    if conn.execute("SELECT 1 FROM item_merges WHERE item_id = ? AND branch = ? AND commit_sha IS ?",
+                    (item_id, branch, commit_sha)).fetchone():
+        return
+    conn.execute("INSERT INTO item_merges (item_id, repository_id, branch, into_branch, commit_sha, merged_at) "
+                 "VALUES (?, ?, ?, ?, ?, ?)", (item_id, repository_id, branch, into_branch, commit_sha, _now()))
+    conn.commit()
+
+
+def item_merge_record(conn: sqlite3.Connection, item_id: int) -> dict | None:
+    row = conn.execute("SELECT * FROM item_merges WHERE item_id = ? ORDER BY id DESC LIMIT 1", (item_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def project_item_merges(conn: sqlite3.Connection, project_id: int, since: str | None = None) -> list[dict]:
+    """The project's recorded merges with a commit, newest first; since (ISO) narrows them."""
+    return [dict(r) for r in conn.execute(
+        "SELECT m.* FROM item_merges AS m JOIN decision_requests AS d ON d.id = m.item_id "
+        "WHERE d.project_id = ? AND m.commit_sha IS NOT NULL AND m.merged_at >= ? ORDER BY m.id DESC LIMIT 200",
+        (project_id, since or ""))]
+
+
+def add_release_items(conn: sqlite3.Connection, release_id: int, item_ids) -> None:
+    conn.executemany("INSERT OR IGNORE INTO release_items (release_id, item_id) VALUES (?, ?)",
+                     [(release_id, i) for i in dict.fromkeys(item_ids)])
+    conn.commit()
+
+
+def release_items(conn: sqlite3.Connection, release_id: int) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT d.id, d.title, d.kind, d.status FROM release_items AS ri JOIN decision_requests AS d ON d.id = ri.item_id "
+        "WHERE ri.release_id = ? ORDER BY d.id", (release_id,))]
+
+
+def item_releases(conn: sqlite3.Connection, item_id: int) -> list[dict]:
+    """The releases that shipped an item, newest first."""
+    return [_release_row(r) for r in conn.execute(
+        "SELECT r.* FROM releases AS r JOIN release_items AS ri ON ri.release_id = r.id WHERE ri.item_id = ? "
+        "ORDER BY r.id DESC", (item_id,))]
+
+
+def release_by_tag(conn: sqlite3.Connection, repository_id: int | None, tag: str) -> dict | None:
+    return _release_row(conn.execute("SELECT * FROM releases WHERE repository_id IS ? AND tag = ? ORDER BY id DESC LIMIT 1",
+                                     (repository_id, tag)).fetchone())
 
 
 def failed_releases_waiting(conn: sqlite3.Connection) -> list[dict]:

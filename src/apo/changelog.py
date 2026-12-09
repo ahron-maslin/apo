@@ -337,6 +337,7 @@ def merge_branch(path: str, branch: str) -> dict:
         return {**result, "error": "This folder has no main or master branch to merge into."}
     result["into"] = default
     branch_sha = _sha(path, f"refs/heads/{branch}") if branch and not branch.startswith("-") else None
+    result["branch_commit"] = branch_sha
     if not branch_sha or branch == default:
         return {**result, "error": f"There's no other local branch named {branch!r} to merge into {default}."}
     if _is_ancestor(path, branch_sha, default_sha):

@@ -207,8 +207,39 @@ def shipping(conn, project_id: int, path: str, recipe: release.Recipe) -> dict:
     return {
         "since": since,
         "commits": [{"short": short, "subject": subject} for short, parents, subject in rows if len(parents.split()) < 2],
-        "items": _items_in(conn, project_id, [subject for _, _, subject in rows]),
+        "items": _with(_items_in(conn, project_id, [subject for _, _, subject in rows]),
+                       _merged_since(conn, project_id, path, since, branch_ref)),
     }
+
+
+def _merged_since(conn, project_id: int, path: str, since: str | None, branch_ref: str) -> list[dict]:
+    """Items whose recorded merge is in this stretch of the branch: a fast-forward leaves
+    no "Merge branch" commit, and the work's own commits may not name the item."""
+    tagged = _git(path, "log", "-1", "--format=%cI", since) if since else None
+    after = tagged.stdout.strip() if tagged is not None and tagged.returncode == 0 else None
+    found = []
+    for merge in db.project_item_merges(conn, project_id, since=after and
+                                        datetime.fromisoformat(after).astimezone(timezone.utc).isoformat()):
+        sha = merge["commit_sha"]
+        if _git(path, "merge-base", "--is-ancestor", sha, branch_ref).returncode != 0:
+            continue
+        if since and _git(path, "merge-base", "--is-ancestor", sha, since).returncode == 0:
+            continue
+        item = db.get_decision_request(conn, merge["item_id"])
+        if item:
+            found.append({"id": item["id"], "title": item["title"]})
+    return found
+
+
+def unreleased_items(conn, project_id: int, path: str | None) -> list[dict]:
+    """The items the next release of this folder would carry."""
+    if not path:
+        return []
+    try:
+        recipe = release.load_recipe(path)
+    except release.RecipeError:
+        return []
+    return shipping(conn, project_id, path, recipe)["items"] if recipe else []
 
 
 def default_notes(items: list[dict], commits: list[dict]) -> str:
@@ -299,12 +330,15 @@ def create(conn, project_id: int, repository_id: int, part: str = "patch", branc
     except release.RecipeError as exc:
         raise ReleaseError(str(exc)) from None
     branches = [b for b in dict.fromkeys(branches or ()) if b]
+    shipped = shipping(conn, project_id, path, recipe)
+    items = _with(shipped["items"], _items_in(conn, project_id, [], branches))
     if notes is None:
-        shipped = shipping(conn, project_id, path, recipe)
-        notes = default_notes(_with(shipped["items"], _items_in(conn, project_id, [], branches)), shipped["commits"])
+        notes = default_notes(items, shipped["commits"])
     notes = notes.replace("\r\n", "\n").strip()
-    return db.create_release(conn, project_id, folder["id"], plan["part"], plan["current"], plan["next"], plan["tag"],
-                             steps=_steps(recipe, branches), branches=branches, notes=notes or None)
+    release_id = db.create_release(conn, project_id, folder["id"], plan["part"], plan["current"], plan["next"],
+                                   plan["tag"], steps=_steps(recipe, branches), branches=branches, notes=notes or None)
+    db.add_release_items(conn, release_id, [i["id"] for i in items])
+    return release_id
 
 
 def start(release_id: int) -> None:
@@ -620,6 +654,8 @@ def _before_push(r: _Release) -> None:
         raise _Stop(f"{branch} couldn't be moved to the release, so nothing was tagged or pushed; release again. "
                     f"Usually it changed while the release was being prepared. git said:\n{_reason(out)}")
     job.done(f"{branch} is at {release_sha[:7]}")
+    for name, item in db.items_by_branch(job.conn, row["project_id"], row["branches"]).items():
+        db.record_item_merge(job.conn, item["id"], row["repository_id"], name, branch, _sha(path, f"refs/heads/{name}"))
 
     job.begin("tag")
     out = _git(path, "tag", "-a", tag, "-m", version + (f"\n\n{notes}" if notes else ""), release_sha)

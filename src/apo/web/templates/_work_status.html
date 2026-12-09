@@ -11,7 +11,7 @@
       </dl>
     {% endif %}
     {% if effort_text %}<p class="muted">Took {{ effort_text }}</p>{% endif %}
-    {% include "_work_location.html" %}
+    {% if trail %}{% include "_merge_result.html" %}{% include "_trail.html" %}{% else %}{% include "_work_location.html" %}{% endif %}
   {% elif decision.status == "cancelled" %}
     <h2 id="work-heading">Cancelled</h2>
   {% else %}

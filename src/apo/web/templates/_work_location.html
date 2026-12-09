@@ -7,11 +7,11 @@
 {% if merge and not merge.merged and merge.conflicts %}
   <p class="delivery merge-conflicts">{{ icon("alert") }}<span>Likely to conflict in {{ merge.conflicts | join(", ") }}.</span></p>
 {% endif %}
-{% include "_merge_result.html" %}
+{% if not trail %}{% include "_merge_result.html" %}{% endif %}
 {% if merge and not merge.merged and not merge.unrelated %}
   <form method="post" action="/decisions/{{ decision.id }}/merge" class="apply-form">
     <button type="submit" class="btn btn--sm {{ 'btn--secondary' if merge.conflicts else 'btn--primary' }}"{% if merge.blocked %} disabled{% endif %}>{{ icon("git") }}Merge into {{ merge.default_branch }}</button>
     <label class="inline-check"><input type="checkbox" name="clean_up" value="1" checked> then delete the branch and its worktree</label>
-    <span class="field-hint">{% if merge.blocked %}{{ merge.blocked }}{% else %}Runs <code>{{ merge.command | home }}</code>. No agent; a conflict is backed out.{% endif %}</span>
+    <span class="field-hint">{% if merge.blocked %}{{ merge.blocked }}{% else %}Runs <code>{{ merge.command | home }}</code>. No agent; a conflict is backed out.{% endif %} apo checks only that it merges cleanly; it doesn't run your tests, so whether the merged work works is your call.</span>
   </form>
 {% endif %}

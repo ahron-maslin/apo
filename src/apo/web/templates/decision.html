@@ -122,7 +122,8 @@
             {% endif %}
             </span>
           </p>
-          {% if decision.status == 'resolved' %}{% include "_work_location.html" %}{% endif %}
+          {% if trail %}{% include "_merge_result.html" %}{% include "_trail.html" %}
+          {% elif decision.status == 'resolved' %}{% include "_work_location.html" %}{% endif %}
           {% if launch_error %}
             <div class="alert tone-danger" role="alert">
               {{ icon("alert") }}

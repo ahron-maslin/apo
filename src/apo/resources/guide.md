@@ -82,7 +82,7 @@ Never run `/decisions` from `~` or from another project's folder. It only works 
 
 ### 6. Review what finished
 
-The **Review** lane holds turns that finished while you weren't looking. Read the recap and reply to the session, or press **Reviewed**. When an outcome's steps are all done, mark it **achieved**. Archive a project you're finished with.
+The **Review** lane holds turns that finished while you weren't looking. Read the recap and reply to the session, or press **Reviewed**. If the turn's work is on a branch waiting to be merged, **Looks good, merge** does both: it merges the branch and marks the turn reviewed. When an outcome's steps are all done, mark it **achieved**. Archive a project you're finished with.
 
 ### 7. Once a week
 
@@ -216,9 +216,18 @@ Each item's delivery is tracked: *pending*, then *delivered* (the session was to
 
 When an agent closes an item or a task from the repo, the item says where the work is: its branch and commit, and whether that's merged into the default branch yet ("Work is on branch `fix-nav` (commit abc1234) — not merged into `master`"). Work done in a worktree or on a side branch isn't in your checkout until it's merged. Closing an item yourself from the dashboard records nothing.
 
-**Merge** on a finished item merges its branch (the one the agent named with `branch`, else the one it closed the item from) into the default branch. It's plain git, no agent: the page shows the exact command first. The merge happens in the checkout that has the default branch, which must have no uncommitted changes to tracked files; if the default branch isn't checked out anywhere, a fast-forward just moves it, and anything else merges in a temporary checkout that is removed afterwards. A conflict is backed out and the page names the files, so nothing is left half-merged. Nothing is pushed.
+An item whose work is on a branch shows its **trail** from done to live, with the next stop as a button:
 
-**Ready to land** on Now lists that finished work across every project, and project rows count it ("2 to merge"). **Ready to merge** on a project's Overview lists every local branch with commits its main branch doesn't have, newest first, each with how far ahead and behind it is, the worktree it's checked out in, the item it belongs to, and the files it would likely conflict in. Each has the same Merge button. A branch whose work is already in the main branch another way, squash-merged or with the main branch restarted from its files, isn't listed. A branch with no history in common with the main branch is listed without a Merge button: git won't merge it, and forcing it would bring its whole history in. The section only appears when something is waiting.
+- **Done**, and when.
+- **Merged** into the default branch, at which commit; until then, **Merge** (below).
+- **Released** in which version, linking the release; until then, **Not released yet** with how many other items are waiting, and **Release…**. A release that stopped shows here too, with **Retry from where it stopped** or **Release again**. Shown only where the folder has a release recipe.
+- **Live**, only where a release can check that it landed: a version on npm or PyPI, a site, or a local install. Otherwise the trail ends at Released.
+
+apo records each merge of an item's branch and which items each release carried, so the trail holds after the branch is deleted. Work merged or released before apo recorded these is found from git: the branch itself, and the release tags that contain its commit.
+
+**Merge** on a finished item merges its branch (the one the agent named with `branch`, else the one it closed the item from) into the default branch. It's plain git, no agent: the page shows the exact command first. apo checks only that it merges cleanly. It doesn't run your tests, so whether the merged work works is on whoever merges it, and every Merge button says so. If an agent didn't write tests, a merge can bring a bug into the main branch; the release's own test step runs before anything is tagged. The merge happens in the checkout that has the default branch, which must have no uncommitted changes to tracked files; if the default branch isn't checked out anywhere, a fast-forward just moves it, and anything else merges in a temporary checkout that is removed afterwards. A conflict is backed out and the page names the files, so nothing is left half-merged. Nothing is pushed.
+
+**Ready to land** on Now lists that finished work across every project, and project rows count it ("2 to merge"). A finished session in **Review** whose work is on such a branch also has **Looks good, merge**: it merges the branch and marks the turn reviewed in one click. If the merge conflicts, nothing is merged and the turn stays in Review with the reason. **Waiting to merge**, under **Shipping** on a project's Overview, lists every local branch with commits its main branch doesn't have, newest first, each with how far ahead and behind it is, the worktree it's checked out in, the item it belongs to, and the files it would likely conflict in. Each has the same Merge button. A branch whose work is already in the main branch another way, squash-merged or with the main branch restarted from its files, isn't listed. A branch with no history in common with the main branch is listed without a Merge button: git won't merge it, and forcing it would bring its whole history in. It only appears when something is waiting.
 
 Every Merge can **then delete the branch and its worktree** (ticked by default). An idle background session working there is stopped first; git's own checks keep a worktree with uncommitted changes, or a branch it doesn't count as merged, and the result says what was kept. When a task's agent says it left something for you (`left_for_human`), that becomes an action on your Now. Merging its branch isn't one of those: Merge (and the release page) already offer it.
 
@@ -292,7 +301,7 @@ The header shows the project's purpose under its name, and the gear next to it o
 
 - **goals**: one row each, with its progress, the next step and whose it is, and **Achieved**; the goal's page has its checklist and chart;
 - what needs you here, with any overdue, due-soon or stuck counts beside the heading, and below it the items themselves, as Now shows them and with the same buttons, so you can act without leaving the project (the first eight, the rest folded under **N more waiting**). **Open in Now** (`o`) has them alongside every other project's;
-- **Ready to merge**, when a branch is waiting (see below);
+- **Shipping**, in stage order: **Waiting to merge** (branches with work the main branch doesn't have, see below), **Merged, not released** (the items the next release would carry, each linking its page), then the version now, the latest release and how it went, and **Release…**;
 - **Recently**: what happened in the project and its commits and pull requests, newest first (see below).
 
 **Recently** mixes the project's own events with what `git log` finds in each of its folders over the last 7 days (commits on any branch, so work an agent hasn't merged yet counts) and, where the folder has a GitHub remote and `gh` is signed in, its pull requests: merged, open and drafts. It's local and read-only. Pull requests are fetched in the background every 15 minutes, so the first visit to a project may show commits only. Its heading counts the commits and pull requests, and how many are new since you last looked; new commits are marked. A "look" lasts until you've been away for 30 minutes, so refreshing doesn't clear it. The History tab lists the commits among each day's events.
@@ -522,14 +531,14 @@ One setup task is open per folder at a time; the button links to it while it is.
 
 ### The Release button
 
-A project with a recipe has a **Release** section on its Overview: the version now, the latest release, and **Release…**. The release page shows what would happen before anything does:
+A project with a recipe has a release stage in **Shipping** on its Overview: what's merged but not released yet, the version now, the latest release, and **Release…**. A finished item's trail links to the same page. The release page shows what would happen before anything does:
 
 - **Version:** patch, minor or major, each with the version it makes.
-- **Merge first:** branches with work the main branch doesn't have yet. None comes ticked, since a release publishes what it merges: tick the ones you've looked at. Ticking a branch adds its item to the notes; unticking takes it out.
+- **Merge first:** finished items whose work is on a branch the main branch doesn't have yet, each with its branch, and other such branches. None comes ticked, since a release publishes what it merges: tick the ones you've looked at. Ticking a branch adds its item to the notes; unticking takes it out.
 - **What ships:** the items and commits since the last release tag, and release notes made from them. Edit the notes as you like: they go in the release commit and the tag.
 - **What it does:** the exact test command, the tag, where it pushes, and any local install.
 
-The button waits while the main branch has uncommitted changes, is behind its remote, or the tag already exists, and says which. Pressing it opens the release's own page, which follows each step as it runs, with the test output:
+The button waits while the main branch has uncommitted changes, is behind its remote, or the tag already exists, and says which. Pressing it opens the release's own page, which follows each step as it runs, with the test output, and lists **What's in it**: the items the release carries, each linking its page, whose trails then point back at the release:
 
 1. Checks the folder again, fetching from the remote first.
 2. In a scratch checkout of the main branch: merges the ticked branches, sets the new version, commits "Release X.Y.Z" with the notes, and runs the tests.

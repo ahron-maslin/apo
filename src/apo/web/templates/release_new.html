@@ -60,7 +60,7 @@
           <ul class="release-branches">
             {% for b in ready %}
               <li><label class="inline-check"><input type="checkbox" name="branches" value="{{ b.branch }}"{% if b.note %} data-note="{{ b.note }}"{% endif %}>
-                <code>{{ b.branch }}</code>{% if b.item %} <a href="/decisions/{{ b.item.id }}">{{ ref(b.item.id) }}{{ b.item.title }}</a>{% endif %}
+                {% if b.item %}<a href="/decisions/{{ b.item.id }}">{{ ref(b.item.id) }}{{ b.item.title }}</a> <span class="muted"><code>{{ b.branch }}</code></span>{% else %}<code>{{ b.branch }}</code>{% endif %}
                 <span class="muted">{{ b.ahead }} commit{{ "s" if b.ahead != 1 }}{% if b.conflicts %} · likely to conflict in {{ b.conflicts | join(", ") }}{% endif %}</span></label></li>
             {% endfor %}
           </ul>

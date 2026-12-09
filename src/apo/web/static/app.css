@@ -1568,6 +1568,21 @@ form.settings-body { padding: 0; margin: 0; }
 .delivery.tone-danger { color: var(--danger); }
 .release-signin { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: var(--s-1) 0; }
 .release-error { white-space: pre-line; }
+.trail { list-style: none; margin: var(--s-3) 0; padding: 0; display: grid; gap: var(--s-2); }
+.trail-stop { display: grid; grid-template-columns: 1.25rem 1fr; gap: var(--s-2); align-items: baseline; }
+.trail-marker { text-align: center; font-weight: 600; color: var(--text-3); }
+.trail-stop.is-done .trail-marker { color: var(--success-solid); }
+.trail-stop.is-next .trail-marker, .trail-stop.is-running .trail-marker { color: var(--accent); }
+.trail-stop.is-failed .trail-marker { color: var(--danger); }
+.trail-stop.is-pending { color: var(--text-3); }
+.trail-body { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-2); align-items: baseline; }
+.trail-body > .delivery, .trail-body > form, .trail-body > .trail-action { flex-basis: 100%; margin: 0; }
+.trail-body > a.trail-action { flex-basis: auto; }
+.trail-label { font-weight: 600; }
+.trail-detail, .trail-time { color: var(--text-3); font-size: var(--fs-sm); }
+.shipping-stage + .shipping-stage { margin-top: var(--s-4); }
+.shipping-stage-title { font-size: var(--fs-sm); font-weight: 600; margin: 0 0 var(--s-2); }
+.shipping-items { margin-bottom: var(--s-2); }
 .release-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
 .release-actions + .field-hint { margin-bottom: var(--s-4); }
 .release-log {

@@ -33,7 +33,7 @@ from starlette.responses import PlainTextResponse
 
 from urllib.parse import quote, urlencode, urlsplit
 
-from apo import changelog, claude_runtime, config, credentials, db, release, release_runner, transcripts, verify
+from apo import changelog, claude_runtime, config, credentials, db, release, release_runner, trail, transcripts, verify
 from apo.integrations import linear_client, sources
 
 # Registry of credential-backed providers: provider name -> validator taking the
@@ -272,6 +272,17 @@ def _land_items(conn, project_id: int | None) -> list[dict]:
                                             f"not in {b['default_branch']}" + (f" · may conflict in {', '.join(b['conflicts'])}" if b["conflicts"] else ""),
             })
     return sorted(items, key=lambda i: i["since"] or "", reverse=True)
+
+
+def _attach_landing(conn, items: list[dict]) -> None:
+    """A finished session whose work is on a branch waiting to be merged gets that branch,
+    for Looks good, merge."""
+    by_session = {i["session"]["id"]: i for i in items if i.get("session")}
+    for project_id in {i["session"].get("project_id") for i in by_session.values()} - {None}:
+        for b in _landing(conn, project_id):
+            session = b.get("session")
+            if session and session["id"] in by_session and not b["unrelated"] and not b["blocked"]:
+                by_session[session["id"]].setdefault("landing", b)
 
 
 def refresh_landing() -> None:
@@ -657,6 +668,7 @@ def now(request: Request, project: str | None = None):
     project_id, project_name = _project_filter(conn, project)
     queue = db.now_queue(conn, project_id=project_id)
     queue["ready_to_land"] = _land_items(conn, project_id)
+    _attach_landing(conn, queue["review"])
     for item in queue["problems"] + queue["review"]:
         if item.get("session"):
             item["reply_plan"] = db.continue_plan(item["session"])
@@ -704,6 +716,7 @@ def api_now(project: str | None = None):
     project_id = _project_filter(conn, project)[0]
     queue = db.now_queue(conn, project_id=project_id)
     queue["ready_to_land"] = _land_items(conn, project_id)
+    _attach_landing(conn, queue["review"])
     lanes = ("problems", "your_move", "ready_to_land", "asks", "in_transit", "review")
     return {
         **{lane: [_item_json(i) for i in queue[lane]] for lane in lanes},
@@ -1113,8 +1126,8 @@ def project_page(request: Request, project_id: int, merged: str = "", into: str 
     return templates.TemplateResponse(request, "project_overview.html", {
         **ctx,
         "ready_to_merge": _ready_to_merge(conn, project_id, ctx["repositories"]),
-        "releasing": [r for r in release_runner.folder_releases(conn, project_id, ctx["repositories"])
-                      if r["has_recipe"]],
+        "releasing": [{**r, "unreleased": release_runner.unreleased_items(conn, project_id, r["folder"]["local_path"])}
+                      for r in release_runner.folder_releases(conn, project_id, ctx["repositories"]) if r["has_recipe"]],
         "merged": merged, "merged_into": into, "merge_error": merge_error,
         "items": [(lane, item) for lane in ("problems", "your_move", "asks", "in_transit", "review") for item in queue[lane]],
         "outcomes": db.list_outcomes(conn, project_id=project_id),
@@ -1205,11 +1218,33 @@ async def merge_branch_route(project_id: int, repository: int = Form(...), branc
     folder = _project_folder(conn, project_id, repository)
     result = changelog.merge_branch(folder["local_path"], branch)
     item = db.items_by_branch(conn, project_id, [branch]).get(branch)
-    _record_merge(conn, project_id, item["id"] if item else None, result)
+    _record_merge(conn, project_id, item["id"] if item else None, result, folder["id"])
     if result["ok"] and clean_up:
         result["cleaned"] = await _clean_up_after_merge(conn, folder["local_path"], branch, finished=item is not None)
     _landing_cache.pop(project_id, None)
     return _merged_redirect(_safe_next(next, f"/projects/{project_id}#ready-to-merge"), result)
+
+
+@app.post("/sessions/{session_id}/looks-good")
+async def looks_good_merge(session_id: int, repository: int = Form(...), branch: str = Form(...),
+                           clean_up: str | None = Form(None), next: str | None = Form(None)):
+    """Review a finished session's work and merge its branch in one go. Reviewed only once
+    the merge went in: a conflict leaves it up for review, with the reason."""
+    conn = db.get_connection()
+    session = conn.execute("SELECT claude_session_id FROM sessions WHERE id = ?", (session_id,)).fetchone()
+    folder = db.get_repository(conn, repository)
+    if session is None or folder is None:
+        raise HTTPException(status_code=404, detail="Session or folder not found")
+    project_id = folder["project_id"]
+    result = changelog.merge_branch(folder["local_path"], branch)
+    item = db.items_by_branch(conn, project_id, [branch]).get(branch)
+    _record_merge(conn, project_id, item["id"] if item else None, result, folder["id"])
+    if result["ok"]:
+        db.mark_session_reviewed(conn, session["claude_session_id"])
+        if clean_up:
+            result["cleaned"] = await _clean_up_after_merge(conn, folder["local_path"], branch, finished=True)
+    _landing_cache.pop(project_id, None)
+    return _merged_redirect(_safe_next(next, "/"), result)
 
 
 @app.get("/projects/{project_id}/release")
@@ -1300,6 +1335,7 @@ def release_status_page(request: Request, release_id: int, release_error: str = 
         **_project_context(conn, row["project_id"], "overview"),
         "release": row, "folder": dict(folder) if folder else None, "release_error": release_error,
         "pushed": any(s["key"] == "push" and s["status"] == "done" for s in row["steps"]),
+        "shipped_items": db.release_items(conn, release_id),
     })
 
 
@@ -1344,7 +1380,7 @@ async def merge_item_branch(decision_id: int, clean_up: str | None = Form(None))
         return _with_param(back, "merge_error", "This item's work isn't on a local branch that could be merged.")
     repository = db.get_repository(conn, merge["repository_id"])
     result = changelog.merge_branch(repository["local_path"], merge["branch"])
-    _record_merge(conn, item["project_id"], decision_id, result)
+    _record_merge(conn, item["project_id"], decision_id, result, repository["id"])
     if result["ok"] and clean_up:
         result["cleaned"] = await _clean_up_after_merge(conn, repository["local_path"], merge["branch"],
                                                         finished=item["status"] == "resolved")
@@ -1352,11 +1388,13 @@ async def merge_item_branch(decision_id: int, clean_up: str | None = Form(None))
     return _merged_redirect(back, result)
 
 
-def _record_merge(conn, project_id: int, item_id: int | None, result: dict) -> None:
+def _record_merge(conn, project_id: int, item_id: int | None, result: dict, repository_id: int | None = None) -> None:
     if result["ok"] and not result["already"]:
         db.record_event(conn, verb="branch.merged", actor="human", project_id=project_id, decision_id=item_id,
                         summary=f"Merged {result['branch']} into {result['into']}"
                                 + (f" — #{item_id}" if item_id else ""))
+    if result["ok"] and item_id:
+        db.record_item_merge(conn, item_id, repository_id, result["branch"], result["into"], result.get("branch_commit"))
 
 
 def _linear_goals_panel(conn, project, choose: bool) -> dict:
@@ -2619,6 +2657,7 @@ def decision_detail(request: Request, decision_id: int, unverified: str | None =
     folders = db.project_repositories(conn, decision["project_id"])
     decision["work_location"] = db.current_work_location(conn, decision)
     links = db.item_connections(conn, decision)
+    merge = db.item_merge(conn, decision)
     linked = _linked_sessions(conn, [links["filed_by"], *links["workers"]])
     return templates.TemplateResponse(
         request,
@@ -2630,7 +2669,7 @@ def decision_detail(request: Request, decision_id: int, unverified: str | None =
             "after_answer": (f"/decisions/{next_item['id']}?from=now" if next_item else "/") if from_now else None,
             "connections": {"goal": links["goal"], "filed_by": linked.get(links["filed_by"]),
                             "workers": [linked[w] for w in links["workers"] if w in linked]},
-            "merge": db.item_merge(conn, decision),
+            "merge": merge,
             "merged": merged, "merged_into": into, "merge_error": merge_error,
             "project_name": db.get_project_name(conn, decision["project_id"]),
             "repository": repository,
@@ -2646,6 +2685,7 @@ def decision_detail(request: Request, decision_id: int, unverified: str | None =
             "claim_stale": decision["kind"] == "task" and any(t["id"] == decision_id for t in db.stuck_claims(conn)),
             "dispatch_in_flight": db.dispatch_in_flight(conn, decision),
             "watch_href": _watch_href(conn, decision),
+            "trail": trail.item_trail(conn, decision, merge),
             "folders": folders,
             "dependencies": db.item_dependencies(conn, decision_id),
             "dependency_candidates": db.dependency_candidates(conn, decision_id)

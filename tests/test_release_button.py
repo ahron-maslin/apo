@@ -250,7 +250,7 @@ def client(db_path):
 def test_the_project_page_offers_a_release(client, world):
     html = client.get(f"/projects/{world['project']}").text
 
-    section = re.search(r'<section[^>]*id="release".*?</section>', html, re.S).group(0)
+    section = re.search(r'<section[^>]*id="shipping".*?</section>', html, re.S).group(0)
     assert "0.1.0" in section and f'href="/projects/{world["project"]}/release?folder={world["folder"]}"' in section
 
 
@@ -1007,7 +1007,7 @@ def test_the_overview_says_a_release_failed(client, world):
 
     html = client.get(f"/projects/{world['project']}").text
 
-    releasing = re.search(r'<section[^>]*id="release".*?</section>', html, re.S)
+    releasing = re.search(r'<section[^>]*id="shipping".*?</section>', html, re.S)
     assert releasing and "Failed" in releasing.group(0)
 
 

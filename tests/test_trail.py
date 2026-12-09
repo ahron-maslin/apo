@@ -65,7 +65,7 @@ def world(db_path, tmp_path):
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
     _git(repo, "remote", "add", "origin", str(origin))
-    _commit(repo, "Start", **{".apo/release.toml": RECIPE, "thing/__init__.py": '__version__ = "0.1.0"\n', "ok.txt": "ok\n"})
+    _commit(repo, "Start", **{".gitignore": ".claude/decisions/\n", ".apo/release.toml": RECIPE, "thing/__init__.py": '__version__ = "0.1.0"\n', "ok.txt": "ok\n"})
     _git(repo, "tag", "-a", "v0.1.0", "-m", "0.1.0")
     _git(repo, "push", "-q", "origin", "main", "v0.1.0")
     conn = db.get_connection()

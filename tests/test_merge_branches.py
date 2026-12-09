@@ -427,7 +427,7 @@ def _finished_task(acme, branch, title="Fix the notes column"):
 
 
 def _section(html):
-    match = re.search(r'<section[^>]*id="ready-to-merge".*?</section>', html, re.S)
+    match = re.search(r'<section[^>]*id="shipping".*?</section>', html, re.S)
     return match.group(0) if match else ""
 
 
@@ -438,7 +438,7 @@ def test_the_project_page_lists_branches_ready_to_merge(client, acme):
 
     section = _section(client.get(f"/projects/{project['id']}").text)
 
-    assert "Ready to merge" in section
+    assert "Waiting to merge" in section
     assert "worktree-notes" in section
     assert f'href="/decisions/{task}"' in section
     assert f"git -C {repo} merge --no-edit worktree-notes" in section
@@ -514,7 +514,7 @@ def test_merging_from_the_item_page(client, acme):
     assert (repo / "feature.txt").exists()
     page = client.get(response.headers["location"]).text
     assert f'action="/decisions/{task}/merge"' not in page
-    assert "merged into <code>master</code>" in page
+    assert '<li class="trail-stop is-done" data-stop="merged"' in page and "into <code>master</code>" in page
 
 
 @pytest.fixture
@@ -563,7 +563,7 @@ def test_an_item_whose_branch_was_squash_merged_offers_no_merge(client, db_path,
     page = client.get(f"/decisions/{task}").text
 
     assert f'action="/decisions/{task}/merge"' not in page
-    assert "merged into <code>master</code>" in page
+    assert '<li class="trail-stop is-done" data-stop="merged"' in page and "into <code>master</code>" in page
 
 
 def test_no_merge_button_once_merged_or_for_an_unknown_branch(client, acme):
