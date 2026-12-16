@@ -250,3 +250,76 @@ def test_an_agents_goal_step_goes_to_the_folder_it_works_in(globex, monkeypatch,
     assert db.get_decision_request(db.get_connection(), step["id"])["repository_id"] == dash["id"]
     monkeypatch.chdir(tmp_path)
     assert "error" not in mcp_server.add_step(outcome_id, "Pick a vendor", owner="me")
+
+
+def test_an_agents_new_goal_puts_its_steps_in_the_folder_it_works_in(globex, monkeypatch):
+    from apo import mcp_server
+
+    _, (_, dash) = globex
+    monkeypatch.chdir(dash["local_path"])
+
+    result = mcp_server.create_outcome(
+        project="Globex", title="Ship the station",
+        steps=[{"title": "Wire the map", "owner": "agent"}, {"title": "Pick a vendor", "owner": "me"}],
+    )
+
+    conn = db.get_connection()
+    assert [db.get_decision_request(conn, s)["repository_id"] for s in result["step_ids"]] == [dash["id"]] * 2
+    assert result["folder"] == dash["local_path"]
+    assert "Wire the map" in _index(dash)
+
+
+def test_an_agents_new_goal_from_outside_the_projects_folders_uses_the_default_one(globex, monkeypatch, tmp_path):
+    from apo import mcp_server
+
+    project, (_, dash) = globex
+    db.register_session(db.get_connection(), "worked-in-dash", dash["local_path"])
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    result = mcp_server.create_outcome(
+        project="Globex", title="Ship the station", steps=[{"title": "Wire the map", "owner": "agent"}],
+    )
+
+    conn = db.get_connection()
+    assert db.default_repository(conn, project["id"])["id"] == dash["id"]
+    assert db.get_decision_request(conn, result["step_ids"][0])["repository_id"] == dash["id"]
+    assert result["folder"] == dash["local_path"]
+    assert "Wire the map" in _index(dash)
+
+
+def test_an_agents_goal_step_from_outside_the_projects_folders_uses_the_default_one(globex, monkeypatch, tmp_path):
+    from apo import mcp_server
+
+    project, (root, _) = globex
+    outcome_id = db.create_outcome(db.get_connection(), project["id"], "Ship the station")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    step = mcp_server.add_step(outcome_id, "Wire the map", owner="agent")
+
+    assert db.get_decision_request(db.get_connection(), step["id"])["repository_id"] == root["id"]
+    assert step["folder"] == root["local_path"]
+    assert "Wire the map" in _index(root)
+
+
+def test_an_agents_goal_step_reports_the_folder_it_works_in(globex, monkeypatch):
+    from apo import mcp_server
+
+    project, (_, dash) = globex
+    outcome_id = db.create_outcome(db.get_connection(), project["id"], "Ship the station")
+    monkeypatch.chdir(dash["local_path"])
+
+    assert mcp_server.add_step(outcome_id, "Wire the map", owner="agent")["folder"] == dash["local_path"]
+
+
+def test_a_step_added_without_a_folder_gets_the_projects_default_one(globex):
+    project, (root, _) = globex
+    conn = db.get_connection()
+    outcome_id = db.create_outcome(conn, project["id"], "Ship the station")
+
+    step_id = db.add_step(conn, outcome_id, "Wire the map", owner="agent")
+
+    assert db.get_decision_request(conn, step_id)["repository_id"] == root["id"]
