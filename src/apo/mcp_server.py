@@ -282,9 +282,12 @@ def create_outcome(project: str, title: str, done_when: str | None = None, steps
     steps: list of {title, owner, detail?, waiting_on?} where owner is "agent" (an
     agent does it), "me" (the human does it — it shows in their queue), or "external"
     (waiting on someone outside, e.g. DNS propagation, App Store review). Steps are
-    ordered as given. This session is linked to the outcome."""
+    ordered as given. This session is linked to the outcome. Steps go in the
+    project folder this session works in, else the project's default one; folder in
+    the result says which."""
     conn = db.get_connection()
-    proj, _ = _resolve_filing(conn, project, None)
+    proj, repository_id = _resolve_filing(conn, project, None)
+    repository_id = db.repository_for_new_item(conn, proj["id"], repository_id)
     session = _origin_session_id(None)
     outcome_id = db.create_outcome(conn, proj["id"], title, done_when=done_when, created_by="agent", session_id=session)
     step_ids = []
@@ -292,8 +295,9 @@ def create_outcome(project: str, title: str, done_when: str | None = None, steps
         step_ids.append(db.add_step(
             conn, outcome_id, step["title"], owner=step.get("owner", "agent"), detail=step.get("detail"),
             waiting_on=step.get("waiting_on"), requested_by="agent", origin_session_id=session,
+            repository_id=repository_id,
         ))
-    return {"id": outcome_id, "step_ids": step_ids}
+    return {"id": outcome_id, "step_ids": step_ids, "folder": _folder_path(conn, repository_id)}
 
 
 @mcp.tool()
@@ -302,7 +306,9 @@ def add_step(
     blocked_by: list | None = None,
 ) -> dict:
     """Add a step to an outcome. owner: "agent", "me" (the human), or "external".
-    blocked_by: ids of steps that must be done first."""
+    blocked_by: ids of steps that must be done first. The step goes in the project
+    folder this session works in, else the project's default one; folder in the
+    result says which."""
     conn = db.get_connection()
     outcome = db.get_outcome(conn, outcome_id)
     here = db.find_repository_by_path(conn, os.getcwd())
@@ -315,7 +321,12 @@ def add_step(
         )
     except ValueError as exc:
         return {"error": str(exc)}
-    return {"id": step_id}
+    return {"id": step_id, "folder": _folder_path(conn, db.get_decision_request(conn, step_id)["repository_id"])}
+
+
+def _folder_path(conn, repository_id: int | None) -> str | None:
+    repository = db.get_repository(conn, repository_id) if repository_id else None
+    return repository["local_path"] if repository else None
 
 
 def _project_for(conn, project: str | None):

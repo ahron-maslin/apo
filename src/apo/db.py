@@ -2716,11 +2716,7 @@ def add_step(
     outcome = get_outcome(conn, outcome_id)
     if outcome is None:
         raise ValueError(f"No outcome #{outcome_id}")
-    if repository_id is not None:
-        repository_id = _project_repository(conn, outcome["project_id"], repository_id)["id"]
-    else:
-        repository = get_repository_for_project(conn, outcome["project_id"])
-        repository_id = repository["id"] if repository else None
+    repository_id = repository_for_new_item(conn, outcome["project_id"], repository_id)
     question = detail or (f"Waiting on {waiting_on}" if waiting_on else title)
     return create_decision_request(
         conn, project_id=outcome["project_id"], repository_id=repository_id,
