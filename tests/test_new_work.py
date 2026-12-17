@@ -273,3 +273,48 @@ def test_the_items_page_shows_its_screenshots(client, acme):
     item = _only(conn, acme["id"])
     [attachment] = db.list_attachments(conn, item["id"])
     assert f'src="/attachments/{attachment["id"]}"' in client.get(f"/decisions/{item['id']}").text
+
+
+def _all_projects_form(html):
+    return re.search(r'<form[^>]*action="/projects/items".*?</form>', html, re.S).group(0)
+
+
+def test_new_work_from_all_projects_takes_screenshots(client, acme):
+    """Now's New button opens this form, so it needs the same screenshot picker."""
+    assert 'href="/projects/work#new-work"' in client.get("/").text
+    form = _all_projects_form(client.get("/projects/work").text)
+
+    assert 'enctype="multipart/form-data"' in form
+    assert re.search(r'<input[^>]*type="file"[^>]*name="screenshots"', form)
+    assert "data-screenshot-picker" in form
+
+
+def test_screenshots_filed_from_all_projects_are_kept(client, acme, tmp_path):
+    resp = client.post("/projects/items", data={"project": str(acme["id"]), "kind": "bug", "title": "Crash on save"},
+                       files=_shots("one.png", "two.png"), follow_redirects=False)
+
+    assert resp.headers["location"].startswith("/projects/work")
+    conn = db.get_connection()
+    item = _only(conn, acme["id"])
+    attachments = db.list_attachments(conn, item["id"])
+    assert [a["filename"] for a in attachments] == ["one.png", "two.png"]
+    [md] = (tmp_path / ".claude/decisions").glob(f"{item['id']:04d}-*.md")
+    assert all(f"](attachments/{item['id']:04d}/{a['stored_name']})" in md.read_text() for a in attachments)
+
+
+def test_screenshots_all_projects_cant_keep_save_nothing_and_say_so_there(client, acme):
+    resp = client.post("/projects/items", data={"project": str(acme["id"]), "kind": "bug", "title": "Crash on save"},
+                       files=_shots("notes.png", data=b"just text"), follow_redirects=False)
+
+    assert resp.headers["location"].startswith("/projects/work?error=")
+    conn = db.get_connection()
+    assert conn.execute("SELECT COUNT(*) FROM decision_requests").fetchone()[0] == 0
+
+
+def test_an_empty_file_field_from_all_projects_is_not_a_screenshot(client, acme):
+    resp = client.post("/projects/items", data={"project": str(acme["id"]), "kind": "task", "title": "Add rate limiting"},
+                       files=[("screenshots", ("", b"", "application/octet-stream"))], follow_redirects=False)
+
+    assert resp.status_code == 303
+    conn = db.get_connection()
+    assert db.list_attachments(conn, _only(conn, acme["id"])["id"]) == []

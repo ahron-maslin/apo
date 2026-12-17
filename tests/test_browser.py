@@ -550,8 +550,10 @@ PASTE_PNG = """(async () => {
 })()"""
 
 
-def test_screenshots_pasted_into_new_work_are_saved_with_it(server, tmp_path):
+@pytest.mark.parametrize("where", ["project", "all projects"])
+def test_screenshots_pasted_into_new_work_are_saved_with_it(server, tmp_path, where):
     project = _project(db.get_connection(), tmp_path)
+    page = f"/projects/{project['id']}/work" if where == "project" else "/projects/work"
 
     async def act(js):
         await js("document.querySelector('input[name=kind][value=bug]').click()")
@@ -565,7 +567,7 @@ def test_screenshots_pasted_into_new_work_are_saved_with_it(server, tmp_path):
         await asyncio.sleep(2)
         return shown
 
-    assert _in_browser(f"{server}/projects/{project['id']}/work", "#work-title", act) == 1
+    assert _in_browser(f"{server}{page}", "#work-title", act) == 1
     conn = db.get_connection()
     [item] = conn.execute("SELECT id FROM decision_requests").fetchall()
     assert [a["filename"] for a in db.list_attachments(conn, item["id"])] == ["image.png"]
