@@ -16,7 +16,7 @@
     {% if projects %}
       <section class="surface aside-panel">
         <h2>New work</h2>
-        {% set nw_action = "/projects/items" %}{% set nw_destinations = destinations %}
+        {% set nw_action = "/projects/items" %}{% set nw_destinations = destinations %}{% set nw_uploads = true %}
         {% include "_new_work.html" %}
       </section>
     {% endif %}

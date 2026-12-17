@@ -994,7 +994,7 @@ def _destinations(conn) -> list[dict]:
 
 
 @app.post("/projects/items")
-async def all_item_route(project: str = Form(...), title: str = Form(""), detail: str = Form(""),
+async def all_item_route(request: Request, project: str = Form(...), title: str = Form(""), detail: str = Form(""),
                          kind: str = Form(""), owner: str = Form("agent"), labels: str = Form(""), due_on: str = Form(""),
                          remind_on: str = Form(""), run_now: str | None = Form(None)):
     """The project picker's value is "project" or "project:folder". kind is task, bug or
@@ -1005,7 +1005,7 @@ async def all_item_route(project: str = Form(...), title: str = Form(""), detail
     project = int(project_part)
     kind = kind if kind in ("task", "bug", "me") else ("me" if owner == "me" else "task")
     response = await _add_work(project, kind, title, repository, run_now == "1", detail=detail, labels=labels,
-                               due_on=due_on or None, remind_on=remind_on)
+                               due_on=due_on or None, remind_on=remind_on, uploads=await _screenshots(request))
     if response.headers.get("location", "").startswith(f"/projects/{project}/work"):
         return RedirectResponse(response.headers["location"].replace(f"/projects/{project}/work", "/projects/work", 1),
                                 status_code=303)
@@ -1548,14 +1548,17 @@ async def project_item_route(
 ):
     """New work: a task for an agent, a bug, or something for you. An agent's work can
     start in a background session right away, so every session started here is tracked."""
+    return await _add_work(project_id, kind, title, repository, run_now == "1", detail=detail, expected=expected,
+                           steps=steps, severity=severity, outcome_id=_picked(outcome), due_on=due_on,
+                           labels=labels, remind_on=remind_on, uploads=await _screenshots(request))
+
+
+async def _screenshots(request: Request) -> list[tuple[str, str, bytes]]:
     # Not a File() parameter: with nothing picked, a browser still sends the field as a
     # part with an empty filename, which FastAPI reads as a string and refuses with a 422.
     form = await request.form()
-    uploads = [(f.filename, f.content_type, await f.read()) for f in form.getlist("screenshots")
-               if isinstance(f, StarletteUploadFile) and f.filename]
-    return await _add_work(project_id, kind, title, repository, run_now == "1", detail=detail, expected=expected,
-                           steps=steps, severity=severity, outcome_id=_picked(outcome), due_on=due_on,
-                           labels=labels, remind_on=remind_on, uploads=uploads)
+    return [(f.filename, f.content_type, await f.read()) for f in form.getlist("screenshots")
+            if isinstance(f, StarletteUploadFile) and f.filename]
 
 
 async def _add_work(project_id: int, kind: str, title: str, repository: str = "", run_now: bool = False,
