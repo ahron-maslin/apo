@@ -251,16 +251,17 @@ def test_create_decision_request_auto_registers_repository_when_project_has_none
     assert repo["local_path"] == str(tmp_path)
 
 
-def test_create_decision_request_does_not_guess_among_existing_repositories(db_path):
+def test_create_decision_request_among_several_repositories_uses_the_default(db_path):
+    """An item with no folder is in no INDEX.md, so no agent would ever see it."""
     from apo import db
     conn = db.get_connection()
     project = db.get_or_create_project(conn, "acme")
-    db.create_repository(conn, project["id"], "backend", "/some/explicit/backend")
+    backend = db.create_repository(conn, project["id"], "backend", "/some/explicit/backend")
     db.create_repository(conn, project["id"], "frontend", "/some/explicit/frontend")
 
     decision_id = mcp_server.create_decision_request(project="acme", title="Q", question="Q?")["id"]
     decision = db.get_decision_request(conn, decision_id)
-    assert decision["repository_id"] is None
+    assert decision["repository_id"] == backend["id"]
 
 
 def test_create_decision_request_uses_a_projects_only_repository_explicitly(db_path):

@@ -20,7 +20,7 @@ from typing import Iterable
 from apo import config
 
 
-SCHEMA_VERSION = 27
+SCHEMA_VERSION = 28
 
 
 def data_version(conn: sqlite3.Connection) -> int:
@@ -73,6 +73,13 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     except BaseException:
         conn.rollback()
         raise
+    for version in range(current + 1, SCHEMA_VERSION + 1):
+        step = _AFTER_UPGRADE.get(version)
+        if step:
+            try:
+                step(conn)
+            except Exception as exc:  # noqa: BLE001
+                record_sync_error(conn, "upgrade", None, f"Upgrading to {version}: {exc}")
 
 
 _INDEXES = (
@@ -453,6 +460,13 @@ _DATA_MIGRATIONS = {
 }
 
 
+# Steps that write files or commit as they go, so they run once the upgrade has
+# committed, in the one process that applied it.
+_AFTER_UPGRADE = {
+    28: lambda conn: place_folderless_items(conn),
+}
+
+
 def _normalize_confidence(confidence: int | None) -> int | None:
     """Stored as a percentage. Agents also file on a 0-10 scale (6, 7, 8 in the live
     DB), which read as "7%"; 1-10 can't plausibly mean a percentage that low for a
@@ -806,7 +820,7 @@ def add_project_alias(conn: sqlite3.Connection, alias: str, project_id: int) -> 
 
 
 def resolve_project_for_filing(
-    conn: sqlite3.Connection, name: str, cwd: str | None,
+    conn: sqlite3.Connection, name: str, cwd: str | None, session_id: str | None = None,
 ) -> tuple[sqlite3.Row, int | None]:
     """Which project and repository a request filed under `name` from `cwd` belongs to.
 
@@ -814,7 +828,12 @@ def resolve_project_for_filing(
     registered folder, is that folder's project under another name (a rename, or an
     agent's own wording) and is remembered as an alias, so a rename doesn't leave a
     second project at the same path. A name that does match a known
-    project wins over the folder: a session in one repo can file about another."""
+    project wins over the folder: a session in one repo can file about another.
+
+    When cwd is none of the project's folders, the item goes in the one the filing
+    session works in, else the project's default: an agent only sees an item through a
+    folder's INDEX.md. The MCP server's cwd is the folder its Claude Code process
+    started in, which needn't be the session's."""
     known = find_project(conn, name)
     repo = find_repository_by_path(conn, cwd) if cwd else None
     if known is None and repo is not None:
@@ -826,8 +845,8 @@ def resolve_project_for_filing(
         return project, repo["id"]
     repository_id = ensure_repository_for_project(conn, project["id"], cwd) if cwd and repo is None else None
     if repository_id is None:
-        only = get_repository_for_project(conn, project["id"])
-        repository_id = only["id"] if only else None
+        repository_id = (session_repository(conn, project["id"], session_id)
+                         or repository_for_new_item(conn, project["id"], None))
     return project, repository_id
 
 
@@ -3662,6 +3681,54 @@ def default_repository(conn: sqlite3.Connection, project_id: int) -> dict | None
     return dict(row) if row else None
 
 
+def session_repository(conn: sqlite3.Connection, project_id: int, claude_session_id: str | None) -> int | None:
+    """The folder of this project a session works in: where its cwd is (its hooks keep
+    that current through a cd or a worktree), else the folder it was registered under
+    (a session resumed from ~ keeps its project's). None if it's in none of them."""
+    session = conn.execute(
+        "SELECT cwd, repository_id FROM sessions WHERE claude_session_id = ?", (claude_session_id,),
+    ).fetchone() if claude_session_id else None
+    if session is None:
+        return None
+    for repository in (find_repository_by_path(conn, session["cwd"]) if session["cwd"] else None,
+                       get_repository(conn, session["repository_id"]) if session["repository_id"] else None):
+        if repository is not None and repository["project_id"] == project_id:
+            return repository["id"]
+    return None
+
+
+def place_folderless_items(conn: sqlite3.Connection) -> list[int]:
+    """Give every item of a project that has folders one of them, and rewrite those
+    folders' INDEX.md. Items filed over MCP from a server running outside a project
+    with several folders were saved with none, so no INDEX.md listed them; and one
+    left to the read-time fallback of a project's only folder vanishes when a second
+    is added. Each goes where its session worked (the one that filed it, else the one
+    that started its goal), else the project's default. Returns the folders written."""
+    from apo import repo_writer
+
+    rows = conn.execute(
+        "SELECT decision_requests.id, decision_requests.project_id, decision_requests.origin_session_id, "
+        "outcomes.created_by_session_id FROM decision_requests "
+        "LEFT JOIN outcomes ON outcomes.id = decision_requests.outcome_id "
+        "WHERE decision_requests.repository_id IS NULL "
+        "AND decision_requests.project_id IN (SELECT project_id FROM repositories)"
+    ).fetchall()
+    placed = set()
+    for row in rows:
+        repository_id = (session_repository(conn, row["project_id"], row["origin_session_id"])
+                         or session_repository(conn, row["project_id"], row["created_by_session_id"])
+                         or repository_for_new_item(conn, row["project_id"], None))
+        conn.execute("UPDATE decision_requests SET repository_id = ? WHERE id = ?", (repository_id, row["id"]))
+        placed.add(repository_id)
+    conn.commit()
+    for repository_id in sorted(placed):
+        try:
+            repo_writer.sync_repository(conn, dict(get_repository(conn, repository_id)))
+        except Exception as exc:  # noqa: BLE001
+            record_sync_error(conn, "repo_writer", None, str(exc))
+    return sorted(placed)
+
+
 def _project_repository(conn: sqlite3.Connection, project_id: int, repository_id: int) -> dict:
     repository = get_repository(conn, repository_id)
     if repository is None or repository["project_id"] != project_id:
@@ -3705,9 +3772,9 @@ def ensure_repository_for_project(conn: sqlite3.Connection, project_id: int, hin
     """The repository a request filed from hint_path should write its markdown into.
     If hint_path is inside one of the project's registered repositories, that one —
     on every filing, not just the first. If the project has none yet, register
-    hint_path. Otherwise None: guessing which of the project's repos was meant would
-    be worse than requiring an explicit choice. Never registers a folder that already
-    belongs to another project (a folder is one project)."""
+    hint_path. Otherwise None, and resolve_project_for_filing picks among the
+    project's folders. Never registers a folder that already belongs to another
+    project (a folder is one project)."""
     owner = find_repository_by_path(conn, hint_path)
     if owner is not None:
         return owner["id"] if owner["project_id"] == project_id else None

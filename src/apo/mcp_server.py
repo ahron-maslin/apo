@@ -55,10 +55,11 @@ def _working_dir(conn) -> str:
     return (session or {}).get("cwd") or os.getcwd()
 
 
-def _resolve_filing(conn, project: str, repository: str | None):
-    """The folder the server runs in identifies the project (see
+def _resolve_filing(conn, project: str, repository: str | None, session_id: str | None = None):
+    """The folder the server runs in identifies the project, and the calling session's
+    folder places the item when the server's isn't one of the project's (see
     db.resolve_project_for_filing); an explicit repository name still wins."""
-    proj, repository_id = db.resolve_project_for_filing(conn, project, os.getcwd())
+    proj, repository_id = db.resolve_project_for_filing(conn, project, os.getcwd(), _origin_session_id(session_id))
     if repository:
         repo = conn.execute(
             "SELECT * FROM repositories WHERE project_id = ? AND name = ?", (proj["id"], repository),
@@ -112,7 +113,7 @@ def create_decision_request(
     var Claude Code sets, so callers don't normally pass it) — provenance only.
     """
     conn = db.get_connection()
-    proj, repository_id = _resolve_filing(conn, project, repository)
+    proj, repository_id = _resolve_filing(conn, project, repository, session_id)
     decision_id = db.create_decision_request(
         conn,
         project_id=proj["id"],
@@ -190,7 +191,7 @@ def create_action_request(
     spec = {k: v for k, v in {"where": where, "steps": steps, "values": values, "inputs": inputs,
                               "done_when": done_when, "verify": verify}.items() if v}
     conn = db.get_connection()
-    proj, repository_id = _resolve_filing(conn, project, repository)
+    proj, repository_id = _resolve_filing(conn, project, repository, session_id)
     action_id = db.create_action_request(
         conn,
         project_id=proj["id"],
@@ -287,7 +288,6 @@ def create_outcome(project: str, title: str, done_when: str | None = None, steps
     the result says which."""
     conn = db.get_connection()
     proj, repository_id = _resolve_filing(conn, project, None)
-    repository_id = db.repository_for_new_item(conn, proj["id"], repository_id)
     session = _origin_session_id(None)
     outcome_id = db.create_outcome(conn, proj["id"], title, done_when=done_when, created_by="agent", session_id=session)
     step_ids = []
@@ -311,13 +311,17 @@ def add_step(
     result says which."""
     conn = db.get_connection()
     outcome = db.get_outcome(conn, outcome_id)
+    session = _origin_session_id(None)
     here = db.find_repository_by_path(conn, os.getcwd())
+    repository_id = None
+    if outcome:
+        repository_id = (here["id"] if here and here["project_id"] == outcome["project_id"]
+                         else db.session_repository(conn, outcome["project_id"], session))
     try:
         step_id = db.add_step(
             conn, outcome_id, title, owner=owner, detail=detail, waiting_on=waiting_on,
             blocked_by=[int(b) for b in blocked_by or []], requested_by="agent",
-            origin_session_id=_origin_session_id(None),
-            repository_id=here["id"] if here and outcome and here["project_id"] == outcome["project_id"] else None,
+            origin_session_id=session, repository_id=repository_id,
         )
     except ValueError as exc:
         return {"error": str(exc)}
